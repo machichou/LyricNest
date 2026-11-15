@@ -336,6 +336,7 @@ class OnlineLrclib:
 
 class NetEase:
     label = "網易雲"
+    VERSIONS = 3  # most matches whose lyrics are asked for one song
 
     def __init__(self, ctx):
         self.lim = Limiter("網易雲", 4.0, [60, 180], ctx)
@@ -359,6 +360,10 @@ class NetEase:
                 dur = (s.get("dt") or 0) / 1000
                 if s["id"] in seen or not matches(q, who + " " + " ".join(s.get("alia") or []), s["name"], dur):
                     continue  # both names often find the same song, and every request counts toward NetEase's limit
+                # a much-uploaded instrumental matches a dozen times, and asking each, 4 s apart, ran past the song's time limit on every
+                # lookup; the best matches come first, and when none of them has lyrics the uploads further down have not either
+                if len(seen) == self.VERSIONS:
+                    return instrumental
                 seen.add(s["id"])
                 ly = self._get(f"https://music.163.com/api/song/lyric?id={s['id']}&lv=1&tv=-1")
                 lrc = (ly.get("lrc") or {}).get("lyric") or ""

@@ -313,6 +313,21 @@ class Matching(unittest.TestCase):
             self.assertIsNone(src.find(self.q))
         self.assertEqual(len(asked), 1)
 
+    def test_netease_asks_only_the_best_few_of_many_uploads(self):
+        asked = []
+
+        def reply(url, **headers):
+            if "search" in url:
+                return {"code": 200, "result": {"songs": [{"id": i, "name": "Tea For Two", "ar": [{"name": "小野リサ"}], "dt": 200000} for i in range(12)]}}
+            asked.append(url)
+            return {"code": 200, "lrc": {"lyric": ""}}
+
+        src = NetEase(jobs.Ctx())
+        src.lim.delay = 0
+        with mock.patch("lyricstool.sources._get_json", side_effect=reply):
+            self.assertIsNone(src.find(self.q))
+        self.assertEqual(len(asked), NetEase.VERSIONS)
+
     def test_alias_prompt_names_each_artist_without_an_alias_once(self):
         text, n = jobs.alias_prompt(["Lisa Ono", "陳綺貞", "方大同 (feat. 张靓颖)", "Lisa Ono & 陳綺貞"], {"lisa ono": ["小野リサ"]})
         prompt = i18n.tr(jobs.ALIAS_PROMPT)
