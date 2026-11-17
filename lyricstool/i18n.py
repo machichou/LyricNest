@@ -90,6 +90,8 @@ ZH = {
     "Format": "格式",
     "Quality": "音質",
     "Select a song on the left to see its details and lyrics.": "從左側選取歌曲，即可查看詳細資料與歌詞。",
+    "\nSource: {source}\n": "\n來源：{source}\n",
+    "\nSource: already in the file, not written by LyricNest\n": "\n來源：檔案原本就有，不是 LyricNest 寫入的\n",
     "\nStatus: {why}": "\n狀況：{why}",
     "Error: {error}\n": "錯誤：{error}\n",
     "\nEmbedded lyrics:\n": "\n內嵌歌詞：\n",

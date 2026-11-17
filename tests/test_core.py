@@ -868,6 +868,16 @@ class Files(unittest.TestCase):
         self.assertEqual(jobs.lookup_one([Fake(Hit("丙", retimed, matched_title="歌名", matched_length=2.0))], self.track(store, "a.flac"), cfg, store, ctx), "dismissed")
         self.assertEqual(store.pending_items(), [])
 
+    def test_the_source_of_written_lyrics_is_remembered(self):
+        store = Store(os.path.join(self.d, "s.sqlite"))
+        store.put_item("a.flac", "new", "網易雲", LRC, [], [], 24, "", 0, "")
+        store.put_item("a.flac", "cleanup", "現有歌詞", LRC, ["作曲 : 某人"], [], 24, "", 0, "")
+        store.put_item("b.flac", "cleanup", "現有歌詞", LRC, ["作曲 : 某人"], [], 24, "", 0, "")
+        self.assertEqual(store.written_source("a.flac"), None, "only suggested so far")
+        for r in store.db.execute("select id from items").fetchall():
+            store.set_item_state(r["id"], "written")
+        self.assertEqual((store.written_source("a.flac"), store.written_source("b.flac")), ("網易雲", None), "a cleanup is not where lyrics came from")
+
     def test_a_title_that_says_instrumental_is_not_looked_up(self):
         store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
         jobs.run_scan(store, cfg, ctx)

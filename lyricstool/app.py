@@ -814,7 +814,10 @@ class App:
         if r["length"]:
             facts.insert(0, f"{int(r['length']) // 60}:{int(r['length']) % 60:02d}")
         parts = [(f"{artist} - {title}\n" if artist else f"{title}\n", "head"), (f"{r['album']}\n" if r["album"] else "", "muted"), (tr("   ").join(facts) + f"\n{r['path']}\n", "muted")]
-        if r["state"] != "synced":
+        if r["state"] == "synced":
+            source = self.store.written_source(r["path"])
+            parts.append((tr("\nSource: {source}\n", source=stored_text(source)) if source else tr("\nSource: already in the file, not written by LyricNest\n"), ""))
+        else:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"])) if r["at"] else ""
             extra = tr(" · ").join(x for x in (stored_text(r["source"] or ""), when) if x)
             parts.append((tr("\nStatus: {why}", why=tr(WHY[r['why']])) + (tr(" ({extra})", extra=extra) if extra else "") + "\n", ""))

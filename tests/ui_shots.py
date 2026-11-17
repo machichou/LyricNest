@@ -287,6 +287,7 @@ with mock.patch("lyricstool.app.dialogs") as box, mock.patch("lyricstool.app.fil
     app.card_tree.selection_set(app.card_tree.get_children()[0])
     root.update()
     check("details show the embedded lyrics", all(x in detail() for x in ("椎名林檎 - 宗教", "第 10 行歌詞", "內嵌歌詞")), True)
+    check("lyrics it only cleaned up came with the file", "來源：檔案原本就有" in detail(), True)
     extra = [os.path.join(lib, "broken.flac"), os.path.join(lib, "other.ogg")]
     for p in extra:
         open(p, "wb").close()

@@ -178,6 +178,11 @@ class Store:
         self.db.executemany("update items set selected=? where id=?", [(int(value), i) for i in ids])
         self.db.commit()
 
+    def written_source(self, path):
+        """Where the lyrics last written into this file came from, or None when LyricNest never wrote any; a credit cleanup keeps the source."""
+        row = self.db.execute("select source from items where path=? and kind='new' and state='written' order by at desc limit 1", (path,)).fetchone()
+        return row and row["source"]
+
     def set_item_state(self, item_id, state):
         self.db.execute("update items set state=? where id=?", (state, item_id))
         self.db.commit()
