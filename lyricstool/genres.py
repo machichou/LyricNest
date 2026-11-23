@@ -5,6 +5,7 @@ import os
 import re
 import time
 import urllib.parse
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -14,7 +15,7 @@ from . import __version__, audio
 from .clean import T2S, fold
 from .i18n import tr
 from .jobs import scan_one
-from .sources import S2T, Busy, Limiter, _get_json, artist_parts
+from .sources import S2T, Busy, Limiter, Retry, _get_json, artist_parts
 
 log = logging.getLogger("lyricstool")
 PATIENCE = 3  # rests waited out for one album before the lookup stops
@@ -52,14 +53,18 @@ def _same_artist(tag, credited):
     return bool(lead and c) and (lead in c or fuzz.token_set_ratio(lead, c) >= 90)
 
 
-def _queries(artist, album, make):
-    """Artist and album as tagged, then in Simplified, then the album alone: a tag such as "蛋堡 Soft Lipa" is not how the platform names the artist."""
-    pairs = ((artist, album), (T2S.convert(artist), T2S.convert(album)), ("", album))
-    return list(dict.fromkeys(make(a, t) for a, t in pairs))
+def _either(name):
+    """A Lucene phrase for each spelling, as tagged and in Simplified."""
+    return " OR ".join(dict.fromkeys('"' + n.replace("\\", "\\\\").replace('"', '\\"') + '"' for n in (name, T2S.convert(name))))
 
 
-def _lucene(s):
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+def _get_lines(url, **headers):
+    """Refusals as _get_json takes them, for MusicBrainz's list of genres, which comes whole only as text."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+            return r.read().decode("utf-8").splitlines()
+    except OSError as e:
+        raise Retry() from e
 
 
 def _credit(credit):
@@ -74,33 +79,42 @@ class MusicBrainz:
     label = "MusicBrainz"
 
     def __init__(self, ctx):
-        self.lim = Limiter("MusicBrainz", 1.1, [3, 60], ctx)  # at most one request a second, as MusicBrainz asks
+        # At most one request a second, as MusicBrainz asks. Even so it turns away up to a third of them when busy, asking for another
+        # try a second later (measured 2026-11-23), so a refusal gets short retries on the spot, not a rest.
+        self.lim = Limiter("MusicBrainz", 1.1, [1, 2, 2, 3, 5, 5], ctx)
+        self.genre_names = None
 
     def _get(self, path, **params):
         url = f"https://musicbrainz.org/ws/2/{path}?" + urllib.parse.urlencode({**params, "fmt": "json"})
         return self.lim.call(lambda: _get_json(url, **{"User-Agent": UA})) or {}
 
+    def _genres(self, tags):
+        """Search results carry tags, not genres: the tags MusicBrainz counts as genres, which leaves out the likes of "seen live"."""
+        if self.genre_names is None:
+            self.genre_names = set(self.lim.call(lambda: _get_lines("https://musicbrainz.org/ws/2/genre/all?fmt=txt", **{"User-Agent": UA})))
+        return _most_voted([t for t in tags or [] if t.get("name") in self.genre_names])
+
     def _search(self, artist, album):
-        for query in _queries(artist, album, lambda a, t: f'releasegroup:"{_lucene(t)}"' + (f' AND artist:"{_lucene(a)}"' if a else "")):
-            d = self._get("release-group", query=query, limit=25)
-            for g in d.get("release-groups") or []:
+        """By album and artist, then by album alone: a tag such as "蛋堡 Soft Lipa" may not be how MusicBrainz names the artist."""
+        for query in (f"releasegroup:({_either(album)}) AND artist:({_either(artist)})", f"releasegroup:({_either(album)})"):
+            for g in self._get("release-group", query=query, limit=25).get("release-groups") or []:
                 if _same_title(album, g.get("title", "")) and _same_artist(artist, _credit(g.get("artist-credit"))):
                     return g
         return None
 
     def find(self, artist, album, mbid):
         """By the release the files name when they have one, else by searching; the artist's genres when the album has none."""
-        group = credit = None
+        group = None
         if mbid:
             r = self._get(f"release/{mbid}", inc="release-groups+genres+artists")
             group, credit = r.get("release-group"), r.get("artist-credit")
+            genres = _most_voted((group or {}).get("genres"))
         if not group:
-            g = self._search(artist, album)
-            if not g:
+            group = self._search(artist, album)
+            if not group:
                 return None
-            group, credit = self._get(f"release-group/{g['id']}", inc="genres"), g.get("artist-credit")
+            credit, genres = group.get("artist-credit"), self._genres(group.get("tags"))
         matched = f"{_credit(credit)} - {group.get('title', '')}"
-        genres = _most_voted(group.get("genres"))
         if genres:
             return Found(genres, self.label, matched)
         if credit:
@@ -120,8 +134,9 @@ class QQGenres:
         return self.lim.call(lambda: _get_json(url, Referer="https://y.qq.com/")) or {}
 
     def _search(self, artist, album):
-        for key in _queries(artist, album, lambda a, t: f"{a} {t}".strip()):
-            found = self._get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?" + urllib.parse.urlencode({"key": T2S.convert(key), "format": "json"}))
+        """By artist and album, then by album alone, as MusicBrainz is searched."""
+        for key in dict.fromkeys(T2S.convert(k) for k in (f"{artist} {album}", album)):
+            found = self._get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?" + urllib.parse.urlencode({"key": key, "format": "json"}))
             yield from ((found.get("data") or {}).get("album") or {}).get("itemlist") or []
 
     def find(self, artist, album, mbid):

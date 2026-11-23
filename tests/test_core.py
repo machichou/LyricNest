@@ -1100,18 +1100,21 @@ class GenreSources(unittest.TestCase):
                          ["Hip-Hop", "R&B", "Children's Music", "EDM", "Lo-Fi", "Singer-Songwriter", "Drum and Bass", "Rock"])
 
     def test_musicbrainz_by_release_and_by_search(self):
-        group = {"id": "g1", "title": "醜奴兒", "genres": []}
         credit = [{"name": "草東沒有派對", "joinphrase": "", "artist": {"id": "a1"}}]
-        replies = {"release/r1": {"release-group": dict(group, genres=[{"name": "rock", "count": 1}, {"name": "indie rock", "count": 5}, {"name": "punk", "count": 0}]), "artist-credit": credit},
-                   "release-group?": {"release-groups": [{"id": "x", "title": "醜奴兒 Live 2019", "artist-credit": credit}, {"id": "g1", "title": "醜奴兒 (Deluxe Edition)", "artist-credit": credit}]},
-                   "release-group/g1": group,
-                   "artist/a1": {"genres": [{"name": "post-punk", "count": 2}]}}
+        release = {"release-group": {"id": "g1", "title": "醜奴兒", "genres": [{"name": "rock", "count": 1}, {"name": "indie rock", "count": 5}, {"name": "punk", "count": 0}]}, "artist-credit": credit}
+        found_by_search = {"release-groups": [{"id": "x", "title": "醜奴兒 Live 2019", "artist-credit": credit, "tags": [{"name": "rock", "count": 9}]},
+                                              {"id": "g1", "title": "醜奴兒 (Deluxe Edition)", "artist-credit": credit, "tags": [{"name": "seen live", "count": 3}, {"name": "math rock", "count": 1}]}]}
         mb = genres.MusicBrainz(jobs.Ctx())
         mb.lim.delay = 0
-        with self.answers(replies):
+        mb.genre_names = {"rock", "indie rock", "math rock", "post-punk"}
+        with self.answers({"release/r1": release, "release-group?": found_by_search}):
             self.assertEqual(mb.find("草東沒有派對", "醜奴兒", "r1").genres, ["indie rock", "rock"], "the most voted first; none without a vote")
             found = mb.find("草東沒有派對", "醜奴兒", "")
-        self.assertEqual((found.genres, found.flags, found.matched), (["post-punk"], [["from_artist"]], "草東沒有派對 - 醜奴兒"))
+        self.assertEqual((found.genres, found.flags, found.matched), (["math rock"], [], "草東沒有派對 - 醜奴兒 (Deluxe Edition)"), "a tag that is not a genre is left out")
+        found_by_search["release-groups"][1]["tags"] = [{"name": "seen live", "count": 3}]
+        with self.answers({"release-group?": found_by_search, "artist/a1": {"genres": [{"name": "post-punk", "count": 2}]}}):
+            found = mb.find("草東沒有派對", "醜奴兒", "")
+        self.assertEqual((found.genres, found.flags), (["post-punk"], [["from_artist"]]))
 
     def test_qq_music_genres_in_english(self):
         qq = genres.QQGenres(jobs.Ctx())
