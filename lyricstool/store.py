@@ -11,7 +11,7 @@ from .clean import same_words
 
 SCHEMA = """
 create table if not exists tracks(path text primary key, ext text, size int, mtime real, artist text, album_artist text, title text, album text,
-    length real, state text, lyrics text, error text, quality text, genre text default '', mb_album text default '');
+    length real, state text, lyrics text, error text, quality text, genre text default '');
 create index if not exists tracks_state on tracks(state);
 create table if not exists lookups(path text primary key, status text, source text, at real);
 create table if not exists items(id integer primary key, path text, kind text, source text, lrc text, removed text, flags text, lines int,
@@ -88,7 +88,7 @@ class Store:
         self.db.executescript(SCHEMA)
         if "genre" not in {r["name"] for r in self.db.execute("pragma table_info(tracks)")}:
             # from before genres were read: every file is read again on the next scan, as if it had changed
-            self.db.executescript("alter table tracks add genre text default ''; alter table tracks add mb_album text default ''; update tracks set mtime=0;")
+            self.db.executescript("alter table tracks add genre text default ''; update tracks set mtime=0;")
 
     @property
     def db(self):
@@ -108,9 +108,11 @@ class Store:
         return {r["path"]: (r["size"], r["mtime"]) for r in self.db.execute("select path,size,mtime from tracks")}
 
     def put_track(self, path, ext, size, mtime, info, state, error=""):
-        self.db.execute("insert or replace into tracks values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        # by name: a database from 1.2.0 has a column for MusicBrainz album IDs that nothing uses any more
+        self.db.execute("""insert or replace into tracks(path,ext,size,mtime,artist,album_artist,title,album,length,state,lyrics,error,quality,genre)
+                           values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (path, ext, size, mtime, info.get("artist", ""), info.get("album_artist", ""), info.get("title", ""), info.get("album", ""),
-                         info.get("length", 0), state, info.get("lyrics", ""), error, info.get("quality", ""), info.get("genre", ""), info.get("mb_album", "")))
+                         info.get("length", 0), state, info.get("lyrics", ""), error, info.get("quality", ""), info.get("genre", "")))
 
     def drop_tracks(self, paths):
         self.db.executemany("delete from tracks where path=?", [(p,) for p in paths])
@@ -196,7 +198,7 @@ class Store:
 
     def without_genre(self):
         """Songs that can take a genre and have none, with what an album lookup needs."""
-        return self.db.execute("""select path,artist,album_artist,album,mb_album from tracks
+        return self.db.execute("""select path,artist,album_artist,album from tracks
                                   where genre='' and state not in('unsupported','unreadable') order by path""").fetchall()
 
     def genres_in_library(self):

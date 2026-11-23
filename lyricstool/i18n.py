@@ -63,8 +63,8 @@ ZH = {
     "Albums to look up: {n}": "要查的專輯：{n}",
     "Also albums not found or removed before": "也查之前找不到或已移除的專輯",
     "Only where artist, album or path contains:": "只查歌手、專輯或路徑包含：",
-    "Looked up by album: MusicBrainz first, then QQ Music. Only songs without a genre are written; genres already there are left as they are.":
-        "以專輯為單位查詢：先查 MusicBrainz，再查 QQ 音樂。只寫入沒有類型的歌曲，已經有的類型不會動。",
+    "Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Only songs without a genre are written; genres already there are left as they are.":
+        "每位歌手查一次：先查 MusicBrainz 上歌手的類型，沒有再查 QQ 音樂上他專輯的類型。只寫入沒有類型的歌曲，已經有的類型不會動。",
     "Select an album on the left to see where its genres came from and which songs get them.\n\nClick ☑ or press Space to tick or untick. To change the genres, type them below and click Apply to selected.":
         "選左邊的專輯，可以看類型的來源，以及哪些歌曲會寫入。\n\n點 ☑ 或按空白鍵勾選或取消。\n要改類型，在下方輸入後按「套用到選取的專輯」。",
     "Apply to selected": "套用到選取的專輯",
@@ -82,11 +82,10 @@ ZH = {
     "Written: {n} songs. Genres and audio all passed verification.": "已寫入：{n} 首。類型與音訊都通過驗證。",
     "Already has a genre": "已經有類型",
     "No albums to look up": "沒有要查的專輯",
-    "{status}: {artist} - {album}": "{status}：{artist} - {album}",
+    "{status}: {artist} ({n} albums)": "{status}：{artist}（{n} 張專輯）",
     "No genre found": "找不到類型",
     "The sources keep refusing; stopped. Look up again later to carry on": "來源一直拒絕查詢，已停止。晚點再查詢就會接著做",
     "Genre lookup done. Found: {found}, not found: {notfound}, failed: {error}": "類型查詢完成。找到：{found}，找不到：{notfound}，失敗：{error}",
-    "The album has no genres on MusicBrainz; these are the artist's": "MusicBrainz 上這張專輯沒有類型，這是歌手的類型",
     "QQ Music's genres are broad": "QQ 音樂的類型分得比較粗",
     "A genre from QQ Music with no English name": "QQ 音樂給的類型沒有對應的英文名稱",
     "Review & Write ({n})": "審閱與寫入（{n}）",

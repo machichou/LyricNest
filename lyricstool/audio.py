@@ -90,14 +90,14 @@ def read_info(path):
         t = f.tags or {}
         return {"artist": _first(t, "ARTIST"), "album_artist": _first(t, "ALBUMARTIST"), "title": _first(t, "TITLE"), "album": _first(t, "ALBUM"),
                 "length": f.info.length, "quality": _quality(f.info), "lyrics": _first(t, "LYRICS"),
-                "genre": "; ".join(_genres(t, ext)), "mb_album": _first(t, "MUSICBRAINZ_ALBUMID")}
+                "genre": "; ".join(_genres(t, ext))}
     if ext == ".mp3":
         f = MP3(path)
         t = f.tags
         uslt = [v.text for k, v in (t.items() if t else []) if k.startswith("USLT")]
         return {"artist": _id3_text(t, "TPE1"), "album_artist": _id3_text(t, "TPE2"), "title": _id3_text(t, "TIT2"), "album": _id3_text(t, "TALB"),
                 "length": f.info.length, "quality": _quality(f.info), "lyrics": uslt[0] if uslt else "",
-                "genre": "; ".join(_genres(t, ext)), "mb_album": _id3_text(t, "TXXX:MusicBrainz Album Id")}
+                "genre": "; ".join(_genres(t, ext))}
     raise WriteError(tr("{ext} is not supported", ext=ext))
 
 

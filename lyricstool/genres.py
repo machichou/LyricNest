@@ -1,4 +1,5 @@
-"""Genres for albums without one. An album is a folder: looked up once, reviewed as one row, and written only into its songs whose genre is empty."""
+"""Genres for albums without one. An album is a folder, reviewed as one row and written only into its songs whose genre is empty.
+Genres are looked up by artist, once for all of an artist's albums: an artist is far likelier to be known than each album, and asked once, not per album."""
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from .jobs import scan_one
 from .sources import S2T, Busy, Limiter, Retry, _get_json, artist_parts
 
 log = logging.getLogger("lyricstool")
+QQ_ALBUMS = 2  # an artist's albums asked about on QQ Music before giving up on the artist
 PATIENCE = 3  # rests waited out for one album before the lookup stops
 MOST = 3  # genres kept per album, the most voted first; past that MusicBrainz lists what only one or two people thought
 UA = f"LyricNest/{__version__} ( https://github.com/machichou/LyricNest )"  # MusicBrainz asks every program to say who it is
@@ -28,8 +30,7 @@ QQ_GENRES = {"流行": "Pop", "摇滚": "Rock", "民谣": "Folk", "电子": "Ele
              "轻音乐": "Easy Listening", "新世纪": "New Age", "乡村": "Country", "蓝调": "Blues", "金属": "Metal", "朋克": "Punk", "雷鬼": "Reggae",
              "拉丁": "Latin", "世界音乐": "World", "原声": "Soundtrack", "影视原声": "Soundtrack", "舞曲": "Dance", "另类": "Alternative", "独立": "Indie",
              "后摇": "Post-Rock", "实验": "Experimental", "灵魂乐": "Soul", "儿童": "Children's Music", "动漫": "Anime"}
-FLAGS = {"from_artist": "The album has no genres on MusicBrainz; these are the artist's", "broad": "QQ Music's genres are broad",
-         "untranslated": "A genre from QQ Music with no English name"}
+FLAGS = {"broad": "QQ Music's genres are broad", "untranslated": "A genre from QQ Music with no English name"}
 STATUS = {"found": "Found", "notfound": "No genre found"}
 EDITION = re.compile(r"\s*[(\[（【][^)\]）】]*[)\]）】]")
 
@@ -48,14 +49,21 @@ def _same_title(tag, other):
     return bool(a and b) and fuzz.ratio(a, b) >= 90
 
 
+def lead(artist):
+    """The first artist of a tag such as "A feat. B" or "A; B"."""
+    return (artist_parts(artist) or [artist])[0]
+
+
 def _same_artist(tag, credited):
-    lead, c = fold((artist_parts(tag) or [tag])[0]), fold(credited)
-    return bool(lead and c) and (lead in c or fuzz.token_set_ratio(lead, c) >= 90)
+    """Loose, for an album whose title already matched."""
+    a, c = fold(lead(tag)), fold(credited)
+    return bool(a and c) and (a in c or fuzz.token_set_ratio(a, c) >= 90)
 
 
-def _either(name):
-    """A Lucene phrase for each spelling, as tagged and in Simplified."""
-    return " OR ".join(dict.fromkeys('"' + n.replace("\\", "\\\\").replace('"', '\\"') + '"' for n in (name, T2S.convert(name))))
+def _is_artist(tag, names):
+    """Every word of the tag is in the artist's names: "蛋堡 Soft Lipa" is 蛋堡, also called Soft Lipa, while TV Girl is not Girl."""
+    words = set(fold(lead(tag)).split())
+    return bool(words) and words <= {w for n in names for w in fold(n).split()}
 
 
 def _get_lines(url, **headers):
@@ -65,10 +73,6 @@ def _get_lines(url, **headers):
             return r.read().decode("utf-8").splitlines()
     except OSError as e:
         raise Retry() from e
-
-
-def _credit(credit):
-    return "".join(c.get("name", "") + c.get("joinphrase", "") for c in credit or [])
 
 
 def _most_voted(genres):
@@ -94,33 +98,13 @@ class MusicBrainz:
             self.genre_names = set(self.lim.call(lambda: _get_lines("https://musicbrainz.org/ws/2/genre/all?fmt=txt", **{"User-Agent": UA})))
         return _most_voted([t for t in tags or [] if t.get("name") in self.genre_names])
 
-    def _search(self, artist, album):
-        """By album and artist, then by album alone: a tag such as "蛋堡 Soft Lipa" may not be how MusicBrainz names the artist."""
-        for query in (f"releasegroup:({_either(album)}) AND artist:({_either(artist)})", f"releasegroup:({_either(album)})"):
-            for g in self._get("release-group", query=query, limit=25).get("release-groups") or []:
-                if _same_title(album, g.get("title", "")) and _same_artist(artist, _credit(g.get("artist-credit"))):
-                    return g
-        return None
-
-    def find(self, artist, album, mbid):
-        """By the release the files name when they have one, else by searching; the artist's genres when the album has none."""
-        group = None
-        if mbid:
-            r = self._get(f"release/{mbid}", inc="release-groups+genres+artists")
-            group, credit = r.get("release-group"), r.get("artist-credit")
-            genres = _most_voted((group or {}).get("genres"))
-        if not group:
-            group = self._search(artist, album)
-            if not group:
-                return None
-            credit, genres = group.get("artist-credit"), self._genres(group.get("tags"))
-        matched = f"{_credit(credit)} - {group.get('title', '')}"
-        if genres:
-            return Found(genres, self.label, matched)
-        if credit:
-            genres = _most_voted(self._get(f"artist/{credit[0]['artist']['id']}", inc="genres").get("genres"))
-            if genres:
-                return Found(genres, self.label, matched, [["from_artist"]])
+    def find(self, artist):
+        """Searched by words, not as a phrase: no name or alias need be the tag as a whole. Words only, so nothing in them reads as search syntax."""
+        words = " ".join(dict.fromkeys(fold(lead(artist)).split() + re.sub(r"[^\w\s]", " ", lead(artist)).split()))
+        for a in self._get("artist", query=f"artist:({words})", limit=10).get("artists") or []:
+            if _is_artist(artist, [a.get("name", ""), a.get("sort-name", "")] + [x.get("name", "") for x in a.get("aliases") or []]):
+                genres = self._genres(a.get("tags"))
+                return Found(genres, self.label, a.get("name", "")) if genres else None
         return None
 
 
@@ -139,7 +123,8 @@ class QQGenres:
             found = self._get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?" + urllib.parse.urlencode({"key": key, "format": "json"}))
             yield from ((found.get("data") or {}).get("album") or {}).get("itemlist") or []
 
-    def find(self, artist, album, mbid):
+    def find(self, artist, album):
+        """QQ Music has genres for albums only."""
         for a in self._search(artist, album):
             if not (_same_title(album, a.get("name") or "") and _same_artist(artist, a.get("singer") or "")):
                 continue
@@ -176,9 +161,9 @@ def by_album(store):
 
 
 def describe(tracks):
-    """Artist, title and MusicBrainz release of an album, as most of its songs give them."""
+    """Artist and title of an album, as most of its songs give them."""
     common = lambda key: (Counter(t[key] for t in tracks if t[key]).most_common(1) or [("", 0)])[0][0]
-    return common("album_artist") or common("artist"), common("album"), common("mb_album")
+    return common("album_artist") or common("artist"), common("album")
 
 
 def targets(store, again=False, text=""):
@@ -188,16 +173,16 @@ def targets(store, again=False, text=""):
     return {f: ts for f, ts in by_album(store).items() if f not in done and needle in f"{' '.join(describe(ts))} {f}".lower()}
 
 
-def _ask(sources, artist, album, mbid, ctx):
-    """QQ Music only when MusicBrainz has nothing. MusicBrainz is often busy for a minute or two, so a refusing source is waited for
-    a few times; still refusing then raises Busy."""
+def _ask(mb, qq, artist, albums, ctx):
+    """The artist on MusicBrainz, which splits genres finer; else the first of the artist's albums QQ Music has a genre for.
+    A source that keeps refusing is waited for a few times; still refusing then raises Busy."""
     for attempt in range(PATIENCE + 1):
         try:
-            return next((f for f in (s.find(artist, album, mbid) for s in sources) if f), None)
+            return mb.find(artist) or next((f for f in (qq.find(artist, a) for a in albums[:QQ_ALBUMS]) if f), None)
         except Busy:
             if attempt == PATIENCE or ctx.cancelled():
                 raise
-            ctx.wait(max(s.lim.suspended_until for s in sources) - time.monotonic() + 1, tr("Waiting for sources to recover; asking again in {} s"))
+            ctx.wait(max(s.lim.suspended_until for s in (mb, qq)) - time.monotonic() + 1, tr("Waiting for sources to recover; asking again in {} s"))
 
 
 def run_lookup(store, cfg, ctx, again=False, text=""):
@@ -205,35 +190,42 @@ def run_lookup(store, cfg, ctx, again=False, text=""):
     if not albums:
         ctx.log(tr("No albums to look up"))
         return {}
-    sources = [MusicBrainz(ctx), QQGenres(ctx)]
+    artists = {}
+    for folder, tracks in albums.items():
+        artist, album = describe(tracks)
+        artists.setdefault(fold(lead(artist)), []).append((folder, artist, album))
+    mb, qq = MusicBrainz(ctx), QQGenres(ctx)
     known = spellings(store)
     counts = Counter()
-    for n, (folder, tracks) in enumerate(albums.items(), 1):
+    for n, group in enumerate(artists.values(), 1):
         if ctx.cancelled():
             break
-        artist, album, mbid = describe(tracks)
-        ctx.progress(n - 1, len(albums), f"{artist} - {album}")
-        if not mbid and not (artist and album):
-            store.save_album(folder, "notfound")
-            counts["notfound"] += 1
+        artist = group[0][1]
+        ctx.progress(n - 1, len(artists), artist)
+        if not artist:
+            for folder, _, _ in group:
+                store.save_album(folder, "notfound")
+            counts["notfound"] += len(group)
             continue
         try:
-            found = _ask(sources, artist, album, mbid, ctx)
+            found = _ask(mb, qq, artist, [album for _, _, album in group if album], ctx)
         except Busy:
             if not ctx.cancelled():
                 ctx.log(tr("The sources keep refusing; stopped. Look up again later to carry on"))
             break
-        except Exception:  # an answer in a shape not seen before: this album is left out, the others carry on
-            log.exception("genre lookup failed: %s", folder)
-            counts["error"] += 1
+        except Exception:  # an answer in a shape not seen before: this artist is left out, the others carry on
+            log.exception("genre lookup failed: %s", artist)
+            counts["error"] += len(group)
             continue
-        if found:
-            store.save_album(folder, "found", list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, found.flags)
-        else:
-            store.save_album(folder, "notfound")
-        counts["found" if found else "notfound"] += 1
-        ctx.log(tr("{status}: {artist} - {album}", status=tr(STATUS["found" if found else "notfound"]), artist=artist, album=album), "found" if found else "notfound")
-    ctx.progress(len(albums), len(albums), "")
+        status = "found" if found else "notfound"
+        for folder, _, _ in group:
+            if found:
+                store.save_album(folder, status, list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, found.flags)
+            else:
+                store.save_album(folder, status)
+        counts[status] += len(group)
+        ctx.log(tr("{status}: {artist} ({n} albums)", status=tr(STATUS[status]), artist=artist, n=len(group)), status)
+    ctx.progress(len(artists), len(artists), "")
     ctx.log(tr("Genre lookup done. Found: {found}, not found: {notfound}, failed: {error}", found=counts["found"], notfound=counts["notfound"], error=counts["error"]))
     return dict(counts)
 

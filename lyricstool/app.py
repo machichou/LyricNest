@@ -289,7 +289,7 @@ class App:
         self.albums_target.pack(side="left", padx=8)
         self.btn_genre_lookup = ttk.Button(row, text=tr("Start lookup"), style="Accent.TButton", command=self.lookup_genres)
         self.btn_genre_lookup.pack(side="right")
-        ttk.Label(f, text=tr("Looked up by album: MusicBrainz first, then QQ Music. Only songs without a genre are written; genres already there are left as they are."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(f, text=tr("Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Only songs without a genre are written; genres already there are left as they are."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
 
         bot = ttk.Frame(f)
         bot.pack(side="bottom", fill="x", pady=(self.px(10), 0))  # before the list, so a small window squeezes the list and not the write button
@@ -820,7 +820,7 @@ class App:
         keep = set(self.album_tree.selection())
         self.album_tree.delete(*self.album_tree.get_children())
         for f, (a, ts) in sorted(self.album_rows.items(), key=lambda x: [s.casefold() for s in genres.describe(x[1][1])]):
-            artist, album, _ = genres.describe(ts)
+            artist, album = genres.describe(ts)
             found = a["status"] == "found"
             self.album_tree.insert("", "end", iid=f, values=(("☑" if a["selected"] else "☐") if found else "", artist, album or os.path.basename(f), len(ts),
                                                                "; ".join(json.loads(a["genres"])) or tr(genres.STATUS["notfound"]), stored_text(a["source"])),
@@ -881,7 +881,7 @@ class App:
         if not sel or sel[0] not in self.album_rows:
             return
         a, ts = self.album_rows[sel[0]]
-        artist, album, _ = genres.describe(ts)
+        artist, album = genres.describe(ts)
         names = json.loads(a["genres"])
         self.v_genre_edit.set(", ".join(names))
         parts = [(f"{artist} - {album}\n", "head"), (f"{sel[0]}\n", "muted")]

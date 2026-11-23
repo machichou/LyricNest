@@ -1029,7 +1029,7 @@ class Files(unittest.TestCase):
                 t.add(TCON(encoding=1, text=genre))
             t.save(v2_version=t.version[1])
 
-    def test_genres_are_looked_up_by_album_and_written_only_where_missing(self):
+    def test_genres_are_looked_up_once_per_artist_and_written_only_where_missing(self):
         os.makedirs(os.path.join(self.lib, "other"))
         shutil.move(os.path.join(self.lib, "c.mp3"), os.path.join(self.lib, "other", "c.mp3"))
         self.tag_album("a.flac", "專輯")
@@ -1040,29 +1040,35 @@ class Files(unittest.TestCase):
         store.db.execute("insert into tracks(path,genre) values('elsewhere in the library','Hip-Hop')")
         asked = []
 
-        class Source:
+        class MusicBrainz:
             def __init__(self, ctx):
                 pass
 
-            def find(self, artist, album, mbid):
-                asked.append((artist, album))
-                return genres.Found(["hip hop", "jazz rap"], "MusicBrainz", f"{artist} - {album}") if album == "專輯" else None
+            def find(self, artist):
+                asked.append(("MusicBrainz", artist))
 
-        with mock.patch.object(genres, "MusicBrainz", Source), mock.patch.object(genres, "QQGenres", Source):
-            self.assertEqual(genres.run_lookup(store, cfg, ctx), {"found": 1, "notfound": 1})
-            self.assertEqual(sorted(asked), [("歌手", "別張"), ("歌手", "別張"), ("歌手", "專輯")], "QQ Music only for the album MusicBrainz did not know")
-            self.assertEqual(genres.run_lookup(store, cfg, ctx), {}, "neither is asked again")
+        class QQ:
+            def __init__(self, ctx):
+                pass
+
+            def find(self, artist, album):
+                asked.append(("QQ", artist, album))
+                return genres.Found(["hip hop", "jazz rap"], "QQ 音樂", f"{artist} - {album}") if album == "別張" else None
+
+        with mock.patch.object(genres, "MusicBrainz", MusicBrainz), mock.patch.object(genres, "QQGenres", QQ):
+            self.assertEqual(genres.run_lookup(store, cfg, ctx), {"found": 2})
+            self.assertEqual(asked, [("MusicBrainz", "歌手"), ("QQ", "歌手", "專輯"), ("QQ", "歌手", "別張")], "one artist, asked once; QQ Music album by album")
+            self.assertEqual(genres.run_lookup(store, cfg, ctx), {}, "not asked again")
         found = store.albums(["found"])
-        self.assertEqual(list(found), [self.lib])
+        self.assertEqual(sorted(found), [self.lib, os.path.join(self.lib, "other")], "every album of the artist")
         self.assertEqual(json.loads(found[self.lib]["genres"]), ["Hip-Hop", "Jazz Rap"], "spelled as the library already spells it")
         result = genres.run_write(store, cfg, ctx)
-        self.assertEqual((result["ok"], result["failed"], result["stale"]), (1, [], []))
+        self.assertEqual((result["ok"], result["failed"], result["stale"]), (2, [], []))
         self.assertEqual(audio.read_info(os.path.join(self.lib, "a.flac"))["genre"], "Hip-Hop; Jazz Rap")
         self.assertEqual(audio.read_info(os.path.join(self.lib, "b.mp3"))["genre"], "Jazz", "a genre already there is left alone")
-        self.assertEqual(store.albums(["found"]), {})
-        self.assertEqual(list(genres.by_album(store)), [os.path.join(self.lib, "other")])
+        self.assertEqual((store.albums(["found"]), genres.by_album(store)), ({}, {}))
         batch = audio.read_index(result["folder"])
-        self.assertEqual(list(batch), [os.path.join(self.lib, "a.flac")], "backed up like lyrics, so Backups can restore it")
+        self.assertEqual(sorted(batch), [os.path.join(self.lib, "a.flac"), os.path.join(self.lib, "other", "c.mp3")], "backed up like lyrics, so Backups can restore it")
 
     def test_a_song_given_a_genre_meanwhile_is_skipped(self):
         self.tag_album("a.flac", "專輯")
@@ -1084,7 +1090,7 @@ class Files(unittest.TestCase):
         c.close()
         store = Store(path)
         self.addCleanup(store.db.close)
-        self.assertEqual(dict(store.db.execute("select mtime,genre,mb_album from tracks").fetchone()), {"mtime": 0, "genre": "", "mb_album": ""})
+        self.assertEqual(dict(store.db.execute("select mtime,genre from tracks").fetchone()), {"mtime": 0, "genre": ""})
 
 
 class GenreSources(unittest.TestCase):
@@ -1099,22 +1105,20 @@ class GenreSources(unittest.TestCase):
         self.assertEqual([genres.spell(g, known) for g in ("hip hop", "r&b", "children's music", "edm", "lo-fi", "singer-songwriter", "drum and bass", "Rock")],
                          ["Hip-Hop", "R&B", "Children's Music", "EDM", "Lo-Fi", "Singer-Songwriter", "Drum and Bass", "Rock"])
 
-    def test_musicbrainz_by_release_and_by_search(self):
-        credit = [{"name": "草東沒有派對", "joinphrase": "", "artist": {"id": "a1"}}]
-        release = {"release-group": {"id": "g1", "title": "醜奴兒", "genres": [{"name": "rock", "count": 1}, {"name": "indie rock", "count": 5}, {"name": "punk", "count": 0}]}, "artist-credit": credit}
-        found_by_search = {"release-groups": [{"id": "x", "title": "醜奴兒 Live 2019", "artist-credit": credit, "tags": [{"name": "rock", "count": 9}]},
-                                              {"id": "g1", "title": "醜奴兒 (Deluxe Edition)", "artist-credit": credit, "tags": [{"name": "seen live", "count": 3}, {"name": "math rock", "count": 1}]}]}
+    def test_musicbrainz_by_artist(self):
+        dua = {"name": "Dua Lipa", "sort-name": "Lipa, Dua", "tags": [{"name": "pop", "count": 10}]}
+        egg = {"name": "蛋堡", "sort-name": "Soft Lipa", "aliases": [{"name": "Soft Lipa"}], "tags": [{"name": "seen live", "count": 3}, {"name": "hip hop", "count": 1}, {"name": "jazz rap", "count": 0}]}
+        girl = {"name": "Girl", "sort-name": "Girl", "tags": [{"name": "rock", "count": 4}]}
         mb = genres.MusicBrainz(jobs.Ctx())
         mb.lim.delay = 0
-        mb.genre_names = {"rock", "indie rock", "math rock", "post-punk"}
-        with self.answers({"release/r1": release, "release-group?": found_by_search}):
-            self.assertEqual(mb.find("草東沒有派對", "醜奴兒", "r1").genres, ["indie rock", "rock"], "the most voted first; none without a vote")
-            found = mb.find("草東沒有派對", "醜奴兒", "")
-        self.assertEqual((found.genres, found.flags, found.matched), (["math rock"], [], "草東沒有派對 - 醜奴兒 (Deluxe Edition)"), "a tag that is not a genre is left out")
-        found_by_search["release-groups"][1]["tags"] = [{"name": "seen live", "count": 3}]
-        with self.answers({"release-group?": found_by_search, "artist/a1": {"genres": [{"name": "post-punk", "count": 2}]}}):
-            found = mb.find("草東沒有派對", "醜奴兒", "")
-        self.assertEqual((found.genres, found.flags), (["post-punk"], [["from_artist"]]))
+        mb.genre_names = {"pop", "hip hop", "jazz rap", "rock"}
+        with self.answers({"artist?": {"artists": [dua, egg, girl]}}):
+            found = mb.find("蛋堡 Soft Lipa")
+            self.assertIsNone(mb.find("TV Girl"), "every word of the tag has to be in the artist's names")
+        self.assertEqual((found.genres, found.matched), (["hip hop"], "蛋堡"), "only tags that are genres, and none without a vote")
+        egg["tags"] = [{"name": "seen live", "count": 3}]
+        with self.answers({"artist?": {"artists": [egg]}}):
+            self.assertIsNone(mb.find("蛋堡"))
 
     def test_qq_music_genres_in_english(self):
         qq = genres.QQGenres(jobs.Ctx())
@@ -1124,7 +1128,7 @@ class GenreSources(unittest.TestCase):
             replies = {"smartbox": {"data": {"album": {"itemlist": [{"name": "月光", "singer": "蛋堡", "mid": "m1"}]}}},
                        "album_info": {"data": {"name": "月光", "singername": "蛋堡", "genre": genre}}}
             with self.answers(replies):
-                found = qq.find("蛋堡 Soft Lipa", "月光", "")
+                found = qq.find("蛋堡 Soft Lipa", "月光")
             self.assertEqual((found.genres, found.flags), (expected, flags), genre)
 
 
