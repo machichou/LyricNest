@@ -7,17 +7,22 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import string
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 import wave
 from unittest import mock
 
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3, TALB, TCON
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lyricstool import audio, i18n, jobs
+from lyricstool import audio, genres, i18n, jobs
 from lyricstool.clean import clean_lrc, is_credit, strip_credits
 from lyricstool.sources import Busy, Hit, Lane, Limiter, NetEase, Paused, OnlineLrclib, QQMusic, Retry, build_sources, Sidecar, make_query, matches, names_for, usable
 from lyricstool.store import Store, data_dir, default_config, text_hash
@@ -83,7 +88,7 @@ class Languages(unittest.TestCase):
     def test_the_code_is_written_in_english(self):
         """Chinese is left only in values kept in the database and in the names of examples; an f-string with Chinese in it fails here too."""
         cjk = re.compile("[　-〿぀-ヿ㐀-鿿＀-￯]")
-        typed = {"＝"}  # what people type into the alias box, read and never shown
+        typed = {"＝", *genres.QQ_GENRES}  # what people type into the alias box, and QQ Music's genre names: read and never shown
         left = [f"{name}:{n.lineno} {n.value!r}" for name, _, consts in self.code() for n in consts
                 if cjk.search(n.value) and n.value not in i18n.STORED and n.value not in i18n.ZH and n.value not in typed]
         self.assertEqual(left, [])
@@ -94,7 +99,7 @@ class Languages(unittest.TestCase):
         missing = [f"{name}:{n.lineno} {n.args[0].value!r}" for name, tree, _ in self.code() for n in ast.walk(tree)
                    if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr" and isinstance(n.args[0], ast.Constant) and n.args[0].value not in i18n.ZH]
         tables = [*jobs.KIND_NAMES.values(), *jobs.FLAGS.values(), *jobs.LABELS.values(), *app.WHY.values(), *(name for name, _ in app.CARDS.values()),
-                  *(name for name, _, _ in app.CARD_COLUMNS)]
+                  *(name for name, _, _ in app.CARD_COLUMNS), *genres.FLAGS.values(), *genres.STATUS.values(), app.ALBUM_HINT]
         self.assertEqual(missing + [t for t in tables if t not in i18n.ZH], [])
 
     def test_chinese_fills_in_the_same_values(self):
@@ -995,6 +1000,129 @@ class Files(unittest.TestCase):
         item = store.pending_items()[0]
         self.assertIn("作曲 : 甲", item["lrc"])
         self.assertEqual(json.loads(item["removed"]), [])
+
+    def test_genres_write_then_restore_every_format(self):
+        for name in os.listdir(self.lib):
+            path = os.path.join(self.lib, name)
+            before, pcm, tags = open(path, "rb").read(), self.pcm(path), audio.read_info(path)
+            audio.write_genres(path, ["Hip Hop", "Jazz Rap"], self.backup)
+            info = audio.read_info(path)
+            self.assertEqual(info.pop("genre"), "Hip Hop/Jazz Rap" if name == "c.mp3" else "Hip Hop; Jazz Rap", name)  # ID3v2.3 has no separate values
+            tags.pop("genre")
+            self.assertEqual(info, tags, "every other tag as it was: " + name)
+            self.assertEqual(self.pcm(path), pcm, name)
+            self.assertIsNone(audio.restore_file(self.backup.folder, audio.read_index(self.backup.folder)[path]))
+            self.assertEqual(open(path, "rb").read(), before, name)
+
+    def tag_album(self, name, album, genre=""):
+        path = os.path.join(self.lib, name)
+        if name.endswith(".flac"):
+            f = FLAC(path)
+            f["ALBUM"] = album
+            if genre:
+                f["GENRE"] = genre
+            f.save()
+        else:
+            t = ID3(path)
+            t.add(TALB(encoding=1, text=album))
+            if genre:
+                t.add(TCON(encoding=1, text=genre))
+            t.save(v2_version=t.version[1])
+
+    def test_genres_are_looked_up_by_album_and_written_only_where_missing(self):
+        os.makedirs(os.path.join(self.lib, "other"))
+        shutil.move(os.path.join(self.lib, "c.mp3"), os.path.join(self.lib, "other", "c.mp3"))
+        self.tag_album("a.flac", "專輯")
+        self.tag_album("b.mp3", "專輯", genre="Jazz")
+        self.tag_album(os.path.join("other", "c.mp3"), "別張")
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        jobs.run_scan(store, cfg, ctx)
+        store.db.execute("insert into tracks(path,genre) values('elsewhere in the library','Hip-Hop')")
+        asked = []
+
+        class Source:
+            def __init__(self, ctx):
+                pass
+
+            def find(self, artist, album, mbid):
+                asked.append((artist, album))
+                return genres.Found(["hip hop", "jazz rap"], "MusicBrainz", f"{artist} - {album}") if album == "專輯" else None
+
+        with mock.patch.object(genres, "MusicBrainz", Source), mock.patch.object(genres, "QQGenres", Source):
+            self.assertEqual(genres.run_lookup(store, cfg, ctx), {"found": 1, "notfound": 1})
+            self.assertEqual(sorted(asked), [("歌手", "別張"), ("歌手", "別張"), ("歌手", "專輯")], "QQ Music only for the album MusicBrainz did not know")
+            self.assertEqual(genres.run_lookup(store, cfg, ctx), {}, "neither is asked again")
+        found = store.albums(["found"])
+        self.assertEqual(list(found), [self.lib])
+        self.assertEqual(json.loads(found[self.lib]["genres"]), ["Hip-Hop", "Jazz Rap"], "spelled as the library already spells it")
+        result = genres.run_write(store, cfg, ctx)
+        self.assertEqual((result["ok"], result["failed"], result["stale"]), (1, [], []))
+        self.assertEqual(audio.read_info(os.path.join(self.lib, "a.flac"))["genre"], "Hip-Hop; Jazz Rap")
+        self.assertEqual(audio.read_info(os.path.join(self.lib, "b.mp3"))["genre"], "Jazz", "a genre already there is left alone")
+        self.assertEqual(store.albums(["found"]), {})
+        self.assertEqual(list(genres.by_album(store)), [os.path.join(self.lib, "other")])
+        batch = audio.read_index(result["folder"])
+        self.assertEqual(list(batch), [os.path.join(self.lib, "a.flac")], "backed up like lyrics, so Backups can restore it")
+
+    def test_a_song_given_a_genre_meanwhile_is_skipped(self):
+        self.tag_album("a.flac", "專輯")
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        jobs.run_scan(store, cfg, ctx)
+        store.save_album(self.lib, "found", ["Pop"], "手動")
+        self.tag_album("a.flac", "專輯", genre="Rock")
+        result = genres.run_write(store, cfg, ctx)
+        self.assertEqual((result["ok"], [os.path.basename(p) for p, _ in result["stale"]]), (2, ["a.flac"]))
+        self.assertEqual(audio.read_info(os.path.join(self.lib, "a.flac"))["genre"], "Rock")
+
+    def test_a_database_from_before_genres_reads_every_file_again(self):
+        path = os.path.join(self.d, "old.sqlite")
+        c = sqlite3.connect(path)
+        c.execute("""create table tracks(path text primary key, ext text, size int, mtime real, artist text, album_artist text, title text, album text,
+                     length real, state text, lyrics text, error text, quality text)""")
+        c.execute("insert into tracks(path,size,mtime,state) values('a.flac',1,5.0,'none')")
+        c.commit()
+        c.close()
+        store = Store(path)
+        self.addCleanup(store.db.close)
+        self.assertEqual(dict(store.db.execute("select mtime,genre,mb_album from tracks").fetchone()), {"mtime": 0, "genre": "", "mb_album": ""})
+
+
+class GenreSources(unittest.TestCase):
+    def answers(self, replies):
+        """Canned answers by a piece of the URL asked for."""
+        def get(url, **headers):
+            return next((r for part, r in replies.items() if part in urllib.parse.unquote(url)), None)
+        return mock.patch.object(genres, "_get_json", get)
+
+    def test_spelling(self):
+        known = {"hip hop": "Hip-Hop"}
+        self.assertEqual([genres.spell(g, known) for g in ("hip hop", "r&b", "children's music", "edm", "lo-fi", "singer-songwriter", "drum and bass", "Rock")],
+                         ["Hip-Hop", "R&B", "Children's Music", "EDM", "Lo-Fi", "Singer-Songwriter", "Drum and Bass", "Rock"])
+
+    def test_musicbrainz_by_release_and_by_search(self):
+        group = {"id": "g1", "title": "醜奴兒", "genres": []}
+        credit = [{"name": "草東沒有派對", "joinphrase": "", "artist": {"id": "a1"}}]
+        replies = {"release/r1": {"release-group": dict(group, genres=[{"name": "rock", "count": 1}, {"name": "indie rock", "count": 5}, {"name": "punk", "count": 0}]), "artist-credit": credit},
+                   "release-group?": {"release-groups": [{"id": "x", "title": "醜奴兒 Live 2019", "artist-credit": credit}, {"id": "g1", "title": "醜奴兒 (Deluxe Edition)", "artist-credit": credit}]},
+                   "release-group/g1": group,
+                   "artist/a1": {"genres": [{"name": "post-punk", "count": 2}]}}
+        mb = genres.MusicBrainz(jobs.Ctx())
+        mb.lim.delay = 0
+        with self.answers(replies):
+            self.assertEqual(mb.find("草東沒有派對", "醜奴兒", "r1").genres, ["indie rock", "rock"], "the most voted first; none without a vote")
+            found = mb.find("草東沒有派對", "醜奴兒", "")
+        self.assertEqual((found.genres, found.flags, found.matched), (["post-punk"], [["from_artist"]], "草東沒有派對 - 醜奴兒"))
+
+    def test_qq_music_genres_in_english(self):
+        qq = genres.QQGenres(jobs.Ctx())
+        qq.lim.delay = 0
+        for genre, expected, flags in (("Pop 流行", ["Pop"], [["broad"]]), ("Rap/Hip Hop", ["Rap", "Hip Hop"], [["broad"]]), ("摇滚", ["Rock"], [["broad"]]),
+                                       ("古风", ["古風"], [["broad"], ["untranslated"]])):
+            replies = {"smartbox": {"data": {"album": {"itemlist": [{"name": "月光", "singer": "蛋堡", "mid": "m1"}]}}},
+                       "album_info": {"data": {"name": "月光", "singername": "蛋堡", "genre": genre}}}
+            with self.answers(replies):
+                found = qq.find("蛋堡 Soft Lipa", "月光", "")
+            self.assertEqual((found.genres, found.flags), (expected, flags), genre)
 
 
 if __name__ == "__main__":

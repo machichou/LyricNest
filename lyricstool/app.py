@@ -10,7 +10,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from . import __author__, __version__, audio, dialogs, i18n, jobs, theme
+from . import __author__, __version__, audio, dialogs, genres, i18n, jobs, theme
 from .i18n import stored_text, tr
 from .store import save_config
 from .theme import BG, DANGER, FONT, LINE, MUTED, STATE_COLORS, WARN_BG
@@ -23,6 +23,7 @@ CARD_COLUMNS = (("Artist", 100, True), ("Title", 150, True), ("Status", 170, Fal
 
 
 REVIEW_HINT = "Select a song on the left to see its source, anything to check, what will be removed and the full lyrics.\n\nClick ☑ or press Space to tick or untick."
+ALBUM_HINT = "Select an album on the left to see where its genres came from and which songs get them.\n\nClick ☑ or press Space to tick or untick. To change the genres, type them below and click Apply to selected."
 BACKUP_RISK = """With backups off, the original tags are not saved before lyrics are written:
 
 • Wrong lyrics, once written, cannot be undone from Backups; they have to be fixed by hand.
@@ -65,6 +66,7 @@ class App:
         self.started = 0.0
         self.warned = set()
         self.review_rows = []
+        self.album_rows = {}
         root.title(f"{tr('LyricNest')} {__version__}")
         self.scale = root.winfo_fpixels("1i") / 96
         width = min(self.px(1180), root.winfo_screenwidth() - 40)
@@ -105,11 +107,13 @@ class App:
         self.nb.pack(fill="both", expand=True, padx=self.px(24), pady=(0, self.px(12)))
         self.tab_overview = self.tab("Overview")
         self.tab_lookup = self.tab("Look Up Lyrics")
+        self.tab_tags = self.tab("Look Up Tags")
         self.tab_review = self.tab("Review & Write")
         self.tab_backup = self.tab("Backups")
         self.tab_settings = self.tab("Settings")
         self.build_overview()
         self.build_lookup()
+        self.build_tags()
         self.build_review()
         self.build_backup()
         self.build_settings()
@@ -265,6 +269,56 @@ class App:
         self.log_box.tag_configure("found", foreground=STATE_COLORS["synced"])
         self.log_box.tag_configure("notfound", foreground=DANGER)
         self.fill_with_scrollbar(self.log_box)
+
+    def build_tags(self):
+        f = self.tab_tags
+        row = ttk.Frame(f)
+        row.pack(fill="x")
+        ttk.Label(row, text=tr("Genres for albums without one"), style="Title.TLabel").pack(side="left")
+        self.albums_label = ttk.Label(row, style="Muted.TLabel")
+        self.albums_label.pack(side="left", padx=self.px(10))
+        row = ttk.Frame(f)
+        row.pack(fill="x", pady=(self.px(6), self.px(8)))
+        self.v_albums_again = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row, text=tr("Also albums not found or removed before"), variable=self.v_albums_again, command=self.count_albums).pack(side="left")
+        ttk.Label(row, text=tr("Only where artist, album or path contains:")).pack(side="left", padx=(self.px(18), 0))
+        self.v_albums_filter = tk.StringVar()
+        self.v_albums_filter.trace_add("write", lambda *a: self.count_albums())
+        ttk.Entry(row, textvariable=self.v_albums_filter, width=24).pack(side="left", padx=6)
+        self.albums_target = ttk.Label(row, style="Muted.TLabel")
+        self.albums_target.pack(side="left", padx=8)
+        self.btn_genre_lookup = ttk.Button(row, text=tr("Start lookup"), style="Accent.TButton", command=self.lookup_genres)
+        self.btn_genre_lookup.pack(side="right")
+        ttk.Label(f, text=tr("Looked up by album: MusicBrainz first, then QQ Music. Only songs without a genre are written; genres already there are left as they are."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+
+        bot = ttk.Frame(f)
+        bot.pack(side="bottom", fill="x", pady=(self.px(10), 0))  # before the list, so a small window squeezes the list and not the write button
+        pane = ttk.PanedWindow(f, orient="horizontal")
+        pane.pack(fill="both", expand=True)
+        left = self.card(pane)
+        self.album_tree = self.make_tree(left, (("✓", 30, False), ("Artist", 110, True), ("Album", 150, True), ("Songs", 50, False), ("Genre", 170, True), ("Source", 100, False)), "extended")
+        self.album_tree.tag_configure("flag", background=WARN_BG)
+        self.album_tree.tag_configure("muted", foreground=MUTED)
+        self.fill_with_scrollbar(self.album_tree)
+        self.album_tree.bind("<ButtonRelease-1>", self.on_album_click)
+        self.album_tree.bind("<space>", self.toggle_albums)
+        self.album_tree.bind("<<TreeviewSelect>>", self.show_album)
+        pane.add(left, weight=3)
+        right = self.card(pane)
+        self.album_detail = self.reading_pane(right)
+        self.show_text(self.album_detail, (tr(ALBUM_HINT), "muted"))
+        pane.add(right, weight=2)
+
+        ttk.Button(bot, text=tr("Tick all"), command=lambda: self.check_albums(True)).pack(side="left")
+        ttk.Button(bot, text=tr("Untick all"), command=lambda: self.check_albums(False)).pack(side="left", padx=6)
+        ttk.Button(bot, text=tr("Remove selected albums"), command=self.dismiss_albums).pack(side="left", padx=6)
+        ttk.Label(bot, text=tr("Genres:")).pack(side="left", padx=(self.px(18), 0))
+        self.v_genre_edit = tk.StringVar()
+        ttk.Entry(bot, textvariable=self.v_genre_edit, width=26).pack(side="left", padx=6)
+        ttk.Button(bot, text=tr("Apply to selected"), command=self.set_genres).pack(side="left")
+        self.btn_genre_write = ttk.Button(bot, text=tr("Back up and write"), style="Accent.TButton", command=self.write_genres)
+        self.btn_genre_write.pack(side="right")
+        ttk.Checkbutton(bot, text=tr("Back up first"), variable=self.v_backup, command=self.on_backup_switch).pack(side="right", padx=self.px(12))
 
     def build_review(self):
         f = self.tab_review
@@ -432,9 +486,10 @@ class App:
         self.status.configure(text=text or tr("Ready"))
         self.btn_stop.configure(state="normal" if running else "disabled")
         state = "disabled" if running else "normal"
-        for b in (self.btn_scan, self.btn_lookup, self.btn_restore, self.btn_restore_some):
+        for b in (self.btn_scan, self.btn_lookup, self.btn_genre_lookup, self.btn_restore, self.btn_restore_some):
             b.configure(state=state)
         self.update_write_button(running)
+        self.update_genre_button(running)
         if not running:
             self.bar.configure(value=0)
             self.eta.configure(text="")
@@ -637,6 +692,7 @@ class App:
         self.cfg["backup_enabled"] = self.v_backup.get()
         save_config(self.cfg)
         self.update_write_button()
+        self.update_genre_button()
 
     def on_language(self, e=None):
         """Saved at once, like the backup tick; the window shows the new language from the next start."""
@@ -748,6 +804,116 @@ class App:
         parts += [(tr("\nLyrics after writing:\n"), "muted"), (r["lrc"], "")]
         self.show_text(self.preview, *parts)
 
+    # ---- album genres ----
+    def count_albums(self):
+        n = len(genres.targets(self.store, self.v_albums_again.get(), self.v_albums_filter.get().strip()))
+        self.albums_target.configure(text=tr("Albums to look up: {n}", n=n))
+
+    def lookup_genres(self):
+        again, text = self.v_albums_again.get(), self.v_albums_filter.get().strip()
+        self.start(tr("Look Up Genres"), lambda ctx: genres.run_lookup(self.store, self.cfg, ctx, again, text))
+
+    def fill_albums(self):
+        """Albums looked up whose songs still have no genre; those not found stay listed, for a genre typed by hand."""
+        songs = genres.by_album(self.store)
+        self.album_rows = {f: (a, songs[f]) for f, a in self.store.albums(["found", "notfound"]).items() if f in songs}
+        keep = set(self.album_tree.selection())
+        self.album_tree.delete(*self.album_tree.get_children())
+        for f, (a, ts) in sorted(self.album_rows.items(), key=lambda x: [s.casefold() for s in genres.describe(x[1][1])]):
+            artist, album, _ = genres.describe(ts)
+            found = a["status"] == "found"
+            self.album_tree.insert("", "end", iid=f, values=(("☑" if a["selected"] else "☐") if found else "", artist, album or os.path.basename(f), len(ts),
+                                                               "; ".join(json.loads(a["genres"])) or tr(genres.STATUS["notfound"]), stored_text(a["source"])),
+                                   tags=("flag",) if json.loads(a["flags"]) else () if found else ("muted",))
+            if f in keep:
+                self.album_tree.selection_add(f)
+        if not self.album_tree.selection():
+            self.show_text(self.album_detail, (tr(ALBUM_HINT), "muted"))
+            self.v_genre_edit.set("")
+        self.albums_label.configure(text=tr("Albums with songs without a genre: {n}", n=len(songs)))
+        self.update_genre_button()
+
+    def ticked_albums(self):
+        return [(a, ts) for a, ts in self.album_rows.values() if a["status"] == "found" and a["selected"]]
+
+    def update_genre_button(self, running=None):
+        running = self.thread is not None and self.thread.is_alive() if running is None else running
+        n = len(self.ticked_albums())
+        self.btn_genre_write.configure(text=tr("Back up and write ({n} albums)" if self.cfg["backup_enabled"] else "Write ({n} albums)", n=n), state="normal" if n and not running else "disabled")
+
+    def on_album_click(self, e):
+        if self.album_tree.identify_region(e.x, e.y) == "cell" and self.album_tree.identify_column(e.x) == "#1":
+            iid = self.album_tree.identify_row(e.y)
+            if iid:
+                self.flip_albums([iid])
+
+    def toggle_albums(self, e):
+        self.flip_albums(list(self.album_tree.selection()))
+        return "break"
+
+    def flip_albums(self, iids):
+        iids = [i for i in iids if self.album_rows[i][0]["status"] == "found"]
+        if iids:
+            self.store.set_album(iids, selected=int(self.album_tree.set(iids[0], "✓") == "☐"))
+            self.fill_albums()
+
+    def check_albums(self, on):
+        self.store.set_album([f for f, (a, _) in self.album_rows.items() if a["status"] == "found"], selected=int(on))
+        self.fill_albums()
+
+    def dismiss_albums(self):
+        self.store.set_album(list(self.album_tree.selection()), status="dismissed")
+        self.fill_albums()
+        self.count_albums()
+
+    def set_genres(self):
+        names, sel = split_names(self.v_genre_edit.get().replace(";", ",")), self.album_tree.selection()
+        if not names or not sel:
+            dialogs.showinfo(tr("LyricNest"), tr("Select albums on the left and type their genres, separated by commas."))
+            return
+        for f in sel:
+            self.store.save_album(f, "found", names, "手動")
+        self.fill_albums()
+        self.show_album()
+
+    def show_album(self, e=None):
+        sel = self.album_tree.selection()
+        if not sel or sel[0] not in self.album_rows:
+            return
+        a, ts = self.album_rows[sel[0]]
+        artist, album, _ = genres.describe(ts)
+        names = json.loads(a["genres"])
+        self.v_genre_edit.set(", ".join(names))
+        parts = [(f"{artist} - {album}\n", "head"), (f"{sel[0]}\n", "muted")]
+        if a["status"] == "found":
+            parts.append((tr("\nSource: {source}\n", source=stored_text(a["source"])), ""))
+            if a["matched"]:
+                parts.append((tr("Matched: {matched}\n", matched=a["matched"]), ""))
+        else:
+            parts.append((tr("\nNo source has a genre for this album. Type one below and click Apply to selected.\n"), ""))
+        parts += [(tr("Check: {flag}\n", flag=tr(genres.FLAGS[code])), "") for code, *_ in json.loads(a["flags"])]
+        parts += [(tr("\nGenres to write:\n"), "muted"), (("\n".join(names) if names else tr("(none)")) + "\n", ""),
+                  (tr("\nSongs without a genre ({n}):\n", n=len(ts)), "muted"), ("\n".join(os.path.basename(t["path"]) for t in ts), "")]
+        self.show_text(self.album_detail, *parts)
+
+    def write_genres(self):
+        chosen = self.ticked_albums()
+        if not chosen:
+            dialogs.showinfo(tr("LyricNest"), tr("No albums are ticked for writing."))
+            return
+        on = self.cfg["backup_enabled"]
+        msg = tr("Write genres to the ticked albums ({n}, {songs} songs)?\n\n", n=len(chosen), songs=sum(len(ts) for _, ts in chosen)) + (
+            tr("The original tags will be backed up to:\n{folder}", folder=os.path.abspath(self.cfg["backup_root"])) if on else tr("Backups are off; this cannot be undone."))
+        if dialogs.askyesno(tr("Back up and write" if on else "Write"), msg):
+            self.start(tr("Write genres"), lambda ctx: genres.run_write(self.store, self.cfg, ctx), self.after_genre_write)
+
+    def after_genre_write(self, r):
+        text = tr("Written: {n} songs. Genres and audio all passed verification.", n=r["ok"])
+        if r["failed"] or r["stale"]:
+            text += tr("\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up Lyrics tab.", failed=len(r["failed"]), stale=len(r["stale"]))
+        dialogs.showinfo(tr("Write complete"), text)
+        self.fill_backups()
+
     # ---- backups ----
     def fill_backups(self):
         self.backup_label.configure(text=tr("Backup folder: {folder}", folder=self.cfg['backup_root']) + ("" if self.cfg["backup_enabled"] else tr("   Backups are off; songs written from now on will not be listed here")))
@@ -847,6 +1013,8 @@ class App:
         self.fill_card_list()
         self.count_targets()
         self.fill_review()
+        self.count_albums()
+        self.fill_albums()
         self.on_tab()
 
     def draw_stack(self):

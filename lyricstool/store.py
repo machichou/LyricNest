@@ -11,12 +11,13 @@ from .clean import same_words
 
 SCHEMA = """
 create table if not exists tracks(path text primary key, ext text, size int, mtime real, artist text, album_artist text, title text, album text,
-    length real, state text, lyrics text, error text, quality text);
+    length real, state text, lyrics text, error text, quality text, genre text default '', mb_album text default '');
 create index if not exists tracks_state on tracks(state);
 create table if not exists lookups(path text primary key, status text, source text, at real);
 create table if not exists items(id integer primary key, path text, kind text, source text, lrc text, removed text, flags text, lines int,
     matched text, matched_length real, base_hash text, selected int default 1, state text default 'pending', at real, unique(path, kind));
 create index if not exists items_state on items(state);
+create table if not exists albums(folder text primary key, status text, genres text, source text, matched text, flags text, selected int default 1, at real);
 """
 WHY_SQL = "case when t.state in('unsupported','unreadable') then t.state else coalesce(l.status,'never') end why"
 
@@ -85,6 +86,9 @@ class Store:
         self.path = path or os.path.join(data_dir(), "state.sqlite")
         self._local = threading.local()
         self.db.executescript(SCHEMA)
+        if "genre" not in {r["name"] for r in self.db.execute("pragma table_info(tracks)")}:
+            # from before genres were read: every file is read again on the next scan, as if it had changed
+            self.db.executescript("alter table tracks add genre text default ''; alter table tracks add mb_album text default ''; update tracks set mtime=0;")
 
     @property
     def db(self):
@@ -104,9 +108,9 @@ class Store:
         return {r["path"]: (r["size"], r["mtime"]) for r in self.db.execute("select path,size,mtime from tracks")}
 
     def put_track(self, path, ext, size, mtime, info, state, error=""):
-        self.db.execute("insert or replace into tracks values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        self.db.execute("insert or replace into tracks values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (path, ext, size, mtime, info.get("artist", ""), info.get("album_artist", ""), info.get("title", ""), info.get("album", ""),
-                         info.get("length", 0), state, info.get("lyrics", ""), error, info.get("quality", "")))
+                         info.get("length", 0), state, info.get("lyrics", ""), error, info.get("quality", ""), info.get("genre", ""), info.get("mb_album", "")))
 
     def drop_tracks(self, paths):
         self.db.executemany("delete from tracks where path=?", [(p,) for p in paths])
@@ -189,3 +193,26 @@ class Store:
 
     def drop_pending(self, path, kind):
         self.db.execute("delete from items where path=? and kind=? and state='pending'", (path, kind))
+
+    def without_genre(self):
+        """Songs that can take a genre and have none, with what an album lookup needs."""
+        return self.db.execute("""select path,artist,album_artist,album,mb_album from tracks
+                                  where genre='' and state not in('unsupported','unreadable') order by path""").fetchall()
+
+    def genres_in_library(self):
+        return [r[0] for r in self.db.execute("select genre from tracks where genre<>''")]
+
+    def albums(self, statuses):
+        marks = ",".join("?" * len(statuses))
+        return {r["folder"]: r for r in self.db.execute(f"select * from albums where status in({marks})", statuses)}
+
+    def save_album(self, folder, status, genres=(), source="", matched="", flags=()):
+        self.db.execute("insert or replace into albums values(?,?,?,?,?,?,?,?)",
+                        (folder, status, json.dumps(list(genres), ensure_ascii=False), source, matched, json.dumps(list(flags)), int(status == "found"), time.time()))
+        self.db.commit()
+
+    def set_album(self, folders, **values):
+        """`values` are columns of the albums table, as status="dismissed" or selected=0."""
+        sets = ",".join(f"{k}=?" for k in values)
+        self.db.executemany(f"update albums set {sets} where folder=?", [(*values.values(), f) for f in folders])
+        self.db.commit()

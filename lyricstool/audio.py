@@ -1,4 +1,4 @@
-"""Read and write embedded lyrics. Writes never touch audio bytes: the new file is built and checked first, then swapped in atomically."""
+"""Read and write embedded lyrics and genres. Writes never touch audio bytes: the new file is built and checked first, then swapped in atomically."""
 import csv
 import hashlib
 import io
@@ -8,7 +8,7 @@ import time
 
 import mutagen
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3, ID3NoHeaderError, USLT
+from mutagen.id3 import ID3, ID3NoHeaderError, TCON, USLT
 from mutagen.mp3 import MP3
 
 from .i18n import tr
@@ -60,6 +60,11 @@ def _id3_text(tags, key):
     return str(frame.text[0]) if frame and frame.text else ""
 
 
+def _genres(tags, ext):
+    vals = (tags.get("GENRE") or []) if ext == ".flac" else (tags.getall("TCON")[0].genres if tags and tags.getall("TCON") else [])
+    return [v.strip() for v in vals if v.strip()]
+
+
 def _quality(info):
     """The way players show it, like 24/48.0kHz. Lossy audio has no bit depth (AAC only reports one), so its bitrate takes that place."""
     depth = 0 if str(getattr(info, "codec", "")).startswith("mp4a") else getattr(info, "bits_per_sample", 0)
@@ -84,28 +89,30 @@ def read_info(path):
         f = FLAC(path)
         t = f.tags or {}
         return {"artist": _first(t, "ARTIST"), "album_artist": _first(t, "ALBUMARTIST"), "title": _first(t, "TITLE"), "album": _first(t, "ALBUM"),
-                "length": f.info.length, "quality": _quality(f.info), "lyrics": _first(t, "LYRICS")}
+                "length": f.info.length, "quality": _quality(f.info), "lyrics": _first(t, "LYRICS"),
+                "genre": "; ".join(_genres(t, ext)), "mb_album": _first(t, "MUSICBRAINZ_ALBUMID")}
     if ext == ".mp3":
         f = MP3(path)
         t = f.tags
         uslt = [v.text for k, v in (t.items() if t else []) if k.startswith("USLT")]
         return {"artist": _id3_text(t, "TPE1"), "album_artist": _id3_text(t, "TPE2"), "title": _id3_text(t, "TIT2"), "album": _id3_text(t, "TALB"),
-                "length": f.info.length, "quality": _quality(f.info), "lyrics": uslt[0] if uslt else ""}
+                "length": f.info.length, "quality": _quality(f.info), "lyrics": uslt[0] if uslt else "",
+                "genre": "; ".join(_genres(t, ext)), "mb_album": _id3_text(t, "TXXX:MusicBrainz Album Id")}
     raise WriteError(tr("{ext} is not supported", ext=ext))
 
 
-def _render_flac(data, lrc):
+def _render_flac(data, edit):
     buf = io.BytesIO(data)
     f = FLAC(buf)
     if f.tags is None:
         f.add_tags()
-    f["LYRICS"] = lrc
+    edit(f)
     buf.seek(0)
     f.save(buf)
     return buf.getvalue()
 
 
-def _render_mp3(data, lrc):
+def _render_mp3(data, edit):
     """Only the ID3v2 block is rebuilt, in its own version; everything after it is copied byte for byte."""
     head, body = split_mp3(data)
     try:
@@ -115,15 +122,22 @@ def _render_mp3(data, lrc):
         tags, version = ID3(), 4
     if version == 2:
         tags, version = ID3(io.BytesIO(head)), 4
-    tags.delall("USLT")
-    tags.add(USLT(encoding=3 if version == 4 else 1, lang="und", desc="", text=lrc))
+    edit(tags, 3 if version == 4 else 1)  # the encoding: UTF-8 exists in ID3v2.4 only
     out = io.BytesIO()
     tags.save(out, v1=0, v2_version=version, padding=lambda info: 1024)
     return out.getvalue() + body
 
 
-def render(data, ext, lrc):
-    return _render_flac(data, lrc) if ext == ".flac" else _render_mp3(data, lrc)
+def render(data, ext, edits):
+    """`edits` is a pair: one function changing the FLAC's tags, one changing the MP3's ID3 tags (given the text encoding to use)."""
+    return _render_flac(data, edits[0]) if ext == ".flac" else _render_mp3(data, edits[1])
+
+
+def genres_in(data, ext):
+    if ext == ".flac":
+        return _genres(FLAC(io.BytesIO(data)).tags or {}, ext)
+    head = split_mp3(data)[0]
+    return _genres(ID3(io.BytesIO(head)) if head else None, ext)
 
 
 def embedded(data, ext):
@@ -195,23 +209,40 @@ class Backup:
 
 
 def write_lyrics(path, lrc, backup):
-    """Back up (unless `backup` is None), build, check, swap, check again. Raises WriteError and leaves the original in place on any failure."""
     if not lrc.strip():
         raise WriteError(tr("The lyrics are empty"))
+
+    def mp3(tags, encoding):
+        tags.delall("USLT")
+        tags.add(USLT(encoding=encoding, lang="und", desc="", text=lrc))
+    _write(path, (lambda f: f.__setitem__("LYRICS", lrc), mp3), lambda data, ext: embedded(data, ext) == lrc, backup)
+
+
+def write_genres(path, genres, backup):
+    def mp3(tags, encoding):
+        tags.delall("TCON")
+        tags.add(TCON(encoding=encoding, text=genres))
+    # compared joined: ID3v2.3 has no separate values, so there mutagen joins them with /, as other taggers do
+    _write(path, (lambda f: f.__setitem__("GENRE", genres), mp3), lambda data, ext: "/".join(genres_in(data, ext)) == "/".join(genres), backup)
+
+
+def _write(path, edits, written, backup):
+    """Back up (unless `backup` is None), build, check, swap, check again. `written(data, ext)` says whether the change is in.
+    Raises WriteError and leaves the original in place on any failure."""
     ext = os.path.splitext(path)[1].lower()
     if ext not in WRITABLE:
         raise WriteError(tr("{ext} is not supported", ext=ext))
     orig = _read(path)
     head, body = split(orig, ext)
     sha = hashlib.sha1(body).hexdigest()
-    new = render(orig, ext, lrc)
-    if hashlib.sha1(split(new, ext)[1]).hexdigest() != sha or embedded(new, ext) != lrc:
+    new = render(orig, ext, edits)
+    if hashlib.sha1(split(new, ext)[1]).hexdigest() != sha or not written(new, ext):
         raise WriteError(tr("Check failed; the file was not written"))
     name = backup.save(path, head, len(orig), sha) if backup else None
     try:
         _replace(path, new)
         back = _read(path)
-        if hashlib.sha1(split(back, ext)[1]).hexdigest() != sha or embedded(back, ext) != lrc:
+        if hashlib.sha1(split(back, ext)[1]).hexdigest() != sha or not written(back, ext):
             _replace(path, orig)
             raise WriteError(tr("Check after writing failed; the original was put back"))
     except (WriteError, OSError) as e:
