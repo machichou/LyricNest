@@ -81,6 +81,7 @@ ZH = {
     "Write genres": "寫入類型",
     "Write genres to the ticked albums ({n}, {songs} songs)?\n\n": "要把類型寫入勾選的專輯（{n} 張，{songs} 首）嗎？\n\n",
     "Written: {n} songs. Genres and audio all passed verification.": "已寫入：{n} 首。類型與音訊都通過驗證。",
+    "Written {n}/{total}: {artist} - {album}": "寫入 {n}/{total} 首：{artist} - {album}",
     "Already has a genre": "已經有類型",
     "No albums to look up": "沒有要查的專輯",
     "{status}: {artist} ({n} albums)": "{status}：{artist}（{n} 張專輯）",

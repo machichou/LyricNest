@@ -1062,8 +1062,10 @@ class Files(unittest.TestCase):
         found = store.albums(["found"])
         self.assertEqual(sorted(found), [self.lib, os.path.join(self.lib, "other")], "every album of the artist")
         self.assertEqual(json.loads(found[self.lib]["genres"]), ["Hip-Hop", "Jazz Rap"], "spelled as the library already spells it")
-        result = genres.run_write(store, cfg, ctx)
+        logged = []
+        result = genres.run_write(store, cfg, jobs.Ctx(lambda kind, payload: logged.append(payload[0]) if kind == "log" else None))
         self.assertEqual((result["ok"], result["failed"], result["stale"]), (2, [], []))
+        self.assertEqual(len([line for line in logged if line.startswith("寫入 1/1 首：")]), 2, "a line per album, so a long write shows how it goes")
         self.assertEqual(audio.read_info(os.path.join(self.lib, "a.flac"))["genre"], "Hip-Hop; Jazz Rap")
         self.assertEqual(audio.read_info(os.path.join(self.lib, "b.mp3"))["genre"], "Jazz", "a genre already there is left alone")
         self.assertEqual((store.albums(["found"]), genres.by_album(store)), ({}, {}))

@@ -240,13 +240,17 @@ def run_write(store, cfg, ctx):
         folder = os.path.join(os.path.abspath(cfg["backup_root"]), time.strftime("genre_%Y-%m-%d_%H%M%S"))
         backup = audio.Backup(folder)
         ctx.log(tr("Backup folder: {folder}", folder=folder))
+    else:
+        ctx.log(tr("Backups are off; this write cannot be undone"))
     result = {"ok": 0, "failed": [], "stale": [], "folder": folder}
     for n, a in enumerate(chosen, 1):
         if ctx.cancelled():
+            ctx.log(tr("Stopped. Every song written passed verification; the rest stay on the list"))
             break
         ctx.progress(n - 1, len(chosen), os.path.basename(a["folder"]))
-        genres, failed = json.loads(a["genres"]), len(result["failed"])
-        for t in songs.get(a["folder"], []):
+        genres, failed, ok = json.loads(a["genres"]), len(result["failed"]), result["ok"]
+        tracks = songs.get(a["folder"], [])
+        for t in tracks:
             path = t["path"]
             try:
                 if audio.read_info(path)["genre"]:
@@ -260,6 +264,9 @@ def run_write(store, cfg, ctx):
             result["ok"] += 1
             scan_one(store, path, os.path.splitext(path)[1].lower(), os.stat(path))
         store.commit()
+        artist, album = describe(tracks)
+        ctx.log(tr("Written {n}/{total}: {artist} - {album}", n=result["ok"] - ok, total=len(tracks), artist=artist, album=album or os.path.basename(a["folder"])),
+                "found" if result["ok"] - ok == len(tracks) else "notfound")
         if len(result["failed"]) == failed:  # otherwise it stays on the list, to write the rest again
             store.set_album([a["folder"]], status="written")
     ctx.progress(len(chosen), len(chosen), "")
