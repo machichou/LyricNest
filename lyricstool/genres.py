@@ -225,6 +225,7 @@ def run_lookup(store, cfg, ctx, again=False, text=""):
                 store.save_album(folder, status)
         counts[status] += len(group)
         ctx.log(tr("{status}: {artist} ({n} albums)", status=tr(STATUS[status]), artist=artist, n=len(group)), status)
+        ctx.emit("albums", None)
     ctx.progress(len(artists), len(artists), "")
     ctx.log(tr("Genre lookup done. Found: {found}, not found: {notfound}, failed: {error}", found=counts["found"], notfound=counts["notfound"], error=counts["error"]))
     return dict(counts)

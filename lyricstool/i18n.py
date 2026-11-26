@@ -54,7 +54,8 @@ ZH = {
     "Overview": "總覽",
     "Look Up Lyrics": "查詢歌詞",
     "Review & Write": "審閱與寫入",
-    "Look Up Tags": "查詢標籤",
+    "Look Up": "查詢",
+    "Review Genres": "審閱類型",
     "Look Up Genres": "查詢音樂類型",
     "Genre": "類型",
     "Genres:": "類型：",
@@ -140,7 +141,7 @@ ZH = {
     "Format not supported for writing": "不支援寫入此格式",
     "Damaged or unreadable file": "檔案損壞或無法讀取",
     # look up
-    "What to look up": "查詢範圍",
+    "Lyrics": "歌詞",
     "Not looked up yet (and songs a busy source left)": "尚未查詢（含先前來源忙碌的歌曲）",
     "Not found before (and songs removed from the list)": "先前查無歌詞（含已從清單移除的歌曲）",
     "Songs marked instrumental": "標示為純音樂的歌曲",
@@ -247,8 +248,8 @@ ZH = {
     "Write lyrics": "寫入歌詞",
     "Write complete": "寫入完成",
     "Written: {n}. Lyrics and audio all passed verification.": "已成功寫入 {n} 首，歌詞與音訊皆通過驗證。",
-    "\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up Lyrics tab.":
-        "\n{failed} 首寫入失敗，{stale} 首因檔案已變動而略過，這些檔案都沒有被更動。詳細資訊請見「查詢歌詞」分頁的紀錄。",
+    "\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up tab.":
+        "\n{failed} 首寫入失敗，{stale} 首因檔案已變動而略過，這些檔案都沒有被更動。詳細資訊請見「查詢」分頁的紀錄。",
     "Select a backup batch first.": "請先選取一個備份批次。",
     "Select the files to restore on the right first.": "請先在右側選取要還原的檔案。",
     "Restore": "還原",

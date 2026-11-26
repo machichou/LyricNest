@@ -112,7 +112,7 @@ flowchart TD
 
 1. Download `LyricNest.exe` from [Releases](../../releases) and run it.
 2. **Settings**: pick your music folder and a backup folder, then **Save settings**.
-3. **Look Up Lyrics**: click **Start lookup**.
+3. **Look Up**: click **Start lookup** under Lyrics.
 4. **Review & Write**: untick anything wrong, then **Back up and write**.
 
 Settings and lookup history live in `%LOCALAPPDATA%\LyricNest`.

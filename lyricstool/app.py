@@ -106,9 +106,9 @@ class App:
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True, padx=self.px(24), pady=(0, self.px(12)))
         self.tab_overview = self.tab("Overview")
-        self.tab_lookup = self.tab("Look Up Lyrics")
-        self.tab_tags = self.tab("Look Up Tags")
+        self.tab_lookup = self.tab("Look Up")
         self.tab_review = self.tab("Review & Write")
+        self.tab_tags = self.tab("Review Genres")
         self.tab_backup = self.tab("Backups")
         self.tab_settings = self.tab("Settings")
         self.build_overview()
@@ -244,7 +244,7 @@ class App:
 
     def build_lookup(self):
         f = self.tab_lookup
-        ttk.Label(f, text=tr("What to look up"), style="Title.TLabel").pack(anchor="w")
+        ttk.Label(f, text=tr("Lyrics"), style="Title.TLabel").pack(anchor="w")
         opts = ttk.Frame(f)
         opts.pack(fill="x", pady=(6, 4))
         self.v_never = tk.BooleanVar(value=True)
@@ -263,17 +263,8 @@ class App:
         self.btn_lookup = ttk.Button(row, text=tr("Start lookup"), style="Accent.TButton", command=self.lookup)
         self.btn_lookup.pack(side="right")
         ttk.Label(f, text=tr("Results go to Review & Write first; no file is written yet. Stopping or closing loses nothing: the next lookup carries on from there."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
-        wrap = self.card(f)
-        wrap.pack(fill="both", expand=True)
-        self.log_box = tk.Text(wrap, wrap="word", state="disabled", padx=10, pady=8, font=(FONT, 10), **theme.TEXT)
-        self.log_box.tag_configure("found", foreground=STATE_COLORS["synced"])
-        self.log_box.tag_configure("notfound", foreground=DANGER)
-        self.fill_with_scrollbar(self.log_box)
-
-    def build_tags(self):
-        f = self.tab_tags
         row = ttk.Frame(f)
-        row.pack(fill="x")
+        row.pack(fill="x", pady=(self.px(8), 0))
         ttk.Label(row, text=tr("Genres for albums without one"), style="Title.TLabel").pack(side="left")
         self.albums_label = ttk.Label(row, style="Muted.TLabel")
         self.albums_label.pack(side="left", padx=self.px(10))
@@ -290,7 +281,15 @@ class App:
         self.btn_genre_lookup = ttk.Button(row, text=tr("Start lookup"), style="Accent.TButton", command=self.lookup_genres)
         self.btn_genre_lookup.pack(side="right")
         ttk.Label(f, text=tr("Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Only songs without a genre are written; genres already there are left as they are."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+        wrap = self.card(f)
+        wrap.pack(fill="both", expand=True)
+        self.log_box = tk.Text(wrap, wrap="word", state="disabled", padx=10, pady=8, font=(FONT, 10), **theme.TEXT)
+        self.log_box.tag_configure("found", foreground=STATE_COLORS["synced"])
+        self.log_box.tag_configure("notfound", foreground=DANGER)
+        self.fill_with_scrollbar(self.log_box)
 
+    def build_tags(self):
+        f = self.tab_tags
         bot = ttk.Frame(f)
         bot.pack(side="bottom", fill="x", pady=(self.px(10), 0))  # before the list, so a small window squeezes the list and not the write button
         pane = ttk.PanedWindow(f, orient="horizontal")
@@ -504,6 +503,9 @@ class App:
                     self.status.configure(text=payload)
                 elif kind == "progress":
                     self.on_progress(*payload)
+                elif kind == "albums":  # a lookup of every artist takes minutes; the list fills as it goes
+                    self.fill_albums()
+                    self.count_albums()
                 elif kind == "limited":  # the dialog waits for an answer; opened from here it would stop the log and progress meanwhile
                     self.root.after_idle(self.warn_limited, payload)
                 elif kind == "done":
@@ -621,7 +623,7 @@ class App:
     def after_write(self, r):
         text = tr("Written: {n}. Lyrics and audio all passed verification.", n=r['ok'])
         if r["failed"] or r["stale"]:
-            text += tr("\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up Lyrics tab.", failed=len(r['failed']), stale=len(r['stale']))
+            text += tr("\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up tab.", failed=len(r['failed']), stale=len(r['stale']))
         dialogs.showinfo(tr("Write complete"), text)
         self.fill_backups()
 
@@ -811,7 +813,7 @@ class App:
 
     def lookup_genres(self):
         again, text = self.v_albums_again.get(), self.v_albums_filter.get().strip()
-        self.start(tr("Look Up Genres"), lambda ctx: genres.run_lookup(self.store, self.cfg, ctx, again, text))
+        self.start(tr("Look Up Genres"), lambda ctx: genres.run_lookup(self.store, self.cfg, ctx, again, text), lambda counts: counts.get("found") and self.nb.select(self.tab_tags))
 
     def fill_albums(self):
         """Albums looked up whose songs still have no genre; those not found stay listed, for a genre typed by hand."""
@@ -910,7 +912,7 @@ class App:
     def after_genre_write(self, r):
         text = tr("Written: {n} songs. Genres and audio all passed verification.", n=r["ok"])
         if r["failed"] or r["stale"]:
-            text += tr("\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up Lyrics tab.", failed=len(r["failed"]), stale=len(r["stale"]))
+            text += tr("\nFailed: {failed}. Skipped because the file changed: {stale}. None of these files were touched. Details are in the log on the Look Up tab.", failed=len(r["failed"]), stale=len(r["stale"]))
         dialogs.showinfo(tr("Write complete"), text)
         self.fill_backups()
 
