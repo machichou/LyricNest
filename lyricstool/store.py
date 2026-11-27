@@ -196,10 +196,10 @@ class Store:
     def drop_pending(self, path, kind):
         self.db.execute("delete from items where path=? and kind=? and state='pending'", (path, kind))
 
-    def without_genre(self):
-        """Songs that can take a genre and have none, with what an album lookup needs."""
-        return self.db.execute("""select path,artist,album_artist,album from tracks
-                                  where genre='' and state not in('unsupported','unreadable') order by path""").fetchall()
+    def genre_songs(self):
+        """Songs that can take a genre, with what an album lookup needs."""
+        return self.db.execute("""select path,artist,album_artist,album,genre from tracks
+                                  where state not in('unsupported','unreadable') order by path""").fetchall()
 
     def genres_in_library(self):
         return [r[0] for r in self.db.execute("select genre from tracks where genre<>''")]

@@ -63,9 +63,11 @@ ZH = {
     "Albums with songs without a genre: {n}": "有歌曲缺類型的專輯：{n}",
     "Albums to look up: {n}": "要查的專輯：{n}",
     "Also albums not found or removed before": "也查之前找不到或已移除的專輯",
+    "Also albums that have genres": "也查已有類型的專輯",
+    "Replaces the genres already there": "會取代原本的類型",
     "Only where artist, album or path contains:": "只查歌手、專輯或路徑包含：",
-    "Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Only songs without a genre are written; genres already there are left as they are.":
-        "每位歌手查一次：先查 MusicBrainz 上歌手的類型，沒有再查 QQ 音樂上他專輯的類型。只寫入沒有類型的歌曲，已經有的類型不會動。",
+    "Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Albums that have genres are listed unticked; writing one replaces its genres.":
+        "每位歌手查一次：先查 MusicBrainz 上歌手的類型，沒有再查 QQ 音樂。已有類型的專輯查到後預設不勾，勾了寫入會取代原本的類型。",
     "Select an album on the left to see where its genres came from and which songs get them.\n\nClick ☑ or press Space to tick or untick. To change the genres, type them below and click Apply to selected.":
         "選左邊的專輯，可以看類型的來源，以及哪些歌曲會寫入。\n\n點 ☑ 或按空白鍵勾選或取消。\n要改類型，在下方輸入後按「套用到選取的專輯」。",
     "Apply to selected": "套用到選取的專輯",
@@ -76,7 +78,8 @@ ZH = {
     "Matched: {matched}\n": "比對到：{matched}\n",
     "\nNo source has a genre for this album. Type one below and click Apply to selected.\n": "\n所有來源都沒有這張專輯的類型。可以在下方輸入，再按「套用到選取的專輯」。\n",
     "\nGenres to write:\n": "\n要寫入的類型：\n",
-    "\nSongs without a genre ({n}):\n": "\n沒有類型的歌曲（{n}）：\n",
+    "\nGenres there now:\n": "\n目前的類型：\n",
+    "\nSongs to write ({n}):\n": "\n要寫入的歌曲（{n}）：\n",
     "No albums are ticked for writing.": "沒有勾選要寫入的專輯。",
     "Write genres": "寫入類型",
     "Write genres to the ticked albums ({n}, {songs} songs)?\n\n": "要把類型寫入勾選的專輯（{n} 張，{songs} 首）嗎？\n\n",

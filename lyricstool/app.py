@@ -272,6 +272,8 @@ class App:
         row.pack(fill="x", pady=(self.px(6), self.px(8)))
         self.v_albums_again = tk.BooleanVar(value=False)
         ttk.Checkbutton(row, text=tr("Also albums not found or removed before"), variable=self.v_albums_again, command=self.count_albums).pack(side="left")
+        self.v_albums_tagged = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row, text=tr("Also albums that have genres"), variable=self.v_albums_tagged, command=self.count_albums).pack(side="left", padx=(self.px(18), 0))
         ttk.Label(row, text=tr("Only where artist, album or path contains:")).pack(side="left", padx=(self.px(18), 0))
         self.v_albums_filter = tk.StringVar()
         self.v_albums_filter.trace_add("write", lambda *a: self.count_albums())
@@ -280,7 +282,7 @@ class App:
         self.albums_target.pack(side="left", padx=8)
         self.btn_genre_lookup = ttk.Button(row, text=tr("Start lookup"), style="Accent.TButton", command=self.lookup_genres)
         self.btn_genre_lookup.pack(side="right")
-        ttk.Label(f, text=tr("Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Only songs without a genre are written; genres already there are left as they are."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(f, text=tr("Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Albums that have genres are listed unticked; writing one replaces its genres."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
         wrap = self.card(f)
         wrap.pack(fill="both", expand=True)
         self.log_box = tk.Text(wrap, wrap="word", state="disabled", padx=10, pady=8, font=(FONT, 10), **theme.TEXT)
@@ -808,17 +810,18 @@ class App:
 
     # ---- album genres ----
     def count_albums(self):
-        n = len(genres.targets(self.store, self.v_albums_again.get(), self.v_albums_filter.get().strip()))
+        n = len(genres.targets(self.store, self.v_albums_again.get(), self.v_albums_filter.get().strip(), self.v_albums_tagged.get()))
         self.albums_target.configure(text=tr("Albums to look up: {n}", n=n))
 
     def lookup_genres(self):
-        again, text = self.v_albums_again.get(), self.v_albums_filter.get().strip()
-        self.start(tr("Look Up Genres"), lambda ctx: genres.run_lookup(self.store, self.cfg, ctx, again, text), lambda counts: counts.get("found") and self.nb.select(self.tab_tags))
+        again, text, tagged = self.v_albums_again.get(), self.v_albums_filter.get().strip(), self.v_albums_tagged.get()
+        self.start(tr("Look Up Genres"), lambda ctx: genres.run_lookup(self.store, self.cfg, ctx, again, text, tagged), lambda counts: counts.get("found") and self.nb.select(self.tab_tags))
 
     def fill_albums(self):
-        """Albums looked up whose songs still have no genre; those not found stay listed, for a genre typed by hand."""
+        """Albums looked up with songs still to write; those not found stay listed, for a genre typed by hand."""
         songs = genres.by_album(self.store)
-        self.album_rows = {f: (a, songs[f]) for f, a in self.store.albums(["found", "notfound"]).items() if f in songs}
+        rows = {f: (a, genres.to_write(a, songs.get(f, []))) for f, a in self.store.albums(["found", "notfound"]).items()}
+        self.album_rows = {f: r for f, r in rows.items() if r[1]}
         keep = set(self.album_tree.selection())
         self.album_tree.delete(*self.album_tree.get_children())
         for f, (a, ts) in sorted(self.album_rows.items(), key=lambda x: [s.casefold() for s in genres.describe(x[1][1])]):
@@ -832,7 +835,7 @@ class App:
         if not self.album_tree.selection():
             self.show_text(self.album_detail, (tr(ALBUM_HINT), "muted"))
             self.v_genre_edit.set("")
-        self.albums_label.configure(text=tr("Albums with songs without a genre: {n}", n=len(songs)))
+        self.albums_label.configure(text=tr("Albums with songs without a genre: {n}", n=sum(1 for ts in songs.values() if any(not t["genre"] for t in ts))))
         self.update_genre_button()
 
     def ticked_albums(self):
@@ -874,7 +877,7 @@ class App:
             dialogs.showinfo(tr("LyricNest"), tr("Select albums on the left and type their genres, separated by commas."))
             return
         for f in sel:
-            self.store.save_album(f, "found", names, "手動")
+            self.store.save_album(f, "found", names, "手動", flags=[c for c in json.loads(self.album_rows[f][0]["flags"]) if c == ["replaces"]])
         self.fill_albums()
         self.show_album()
 
@@ -894,8 +897,11 @@ class App:
         else:
             parts.append((tr("\nNo source has a genre for this album. Type one below and click Apply to selected.\n"), ""))
         parts += [(tr("Check: {flag}\n", flag=tr(genres.FLAGS[code])), "") for code, *_ in json.loads(a["flags"])]
+        if ["replaces"] in json.loads(a["flags"]):
+            now = "\n".join(dict.fromkeys(t["genre"] for t in ts))
+            parts += [(tr("\nGenres there now:\n"), "muted"), ((now[:300] + "…" if len(now) > 300 else now) + "\n", "")]  # some files carry hundreds of values
         parts += [(tr("\nGenres to write:\n"), "muted"), (("\n".join(names) if names else tr("(none)")) + "\n", ""),
-                  (tr("\nSongs without a genre ({n}):\n", n=len(ts)), "muted"), ("\n".join(os.path.basename(t["path"]) for t in ts), "")]
+                  (tr("\nSongs to write ({n}):\n", n=len(ts)), "muted"), ("\n".join(os.path.basename(t["path"]) for t in ts), "")]
         self.show_text(self.album_detail, *parts)
 
     def write_genres(self):

@@ -30,7 +30,7 @@ QQ_GENRES = {"流行": "Pop", "摇滚": "Rock", "民谣": "Folk", "电子": "Ele
              "轻音乐": "Easy Listening", "新世纪": "New Age", "乡村": "Country", "蓝调": "Blues", "金属": "Metal", "朋克": "Punk", "雷鬼": "Reggae",
              "拉丁": "Latin", "世界音乐": "World", "原声": "Soundtrack", "影视原声": "Soundtrack", "舞曲": "Dance", "另类": "Alternative", "独立": "Indie",
              "后摇": "Post-Rock", "实验": "Experimental", "灵魂乐": "Soul", "儿童": "Children's Music", "动漫": "Anime"}
-FLAGS = {"broad": "QQ Music's genres are broad", "untranslated": "A genre from QQ Music with no English name"}
+FLAGS = {"broad": "QQ Music's genres are broad", "untranslated": "A genre from QQ Music with no English name", "replaces": "Replaces the genres already there"}
 STATUS = {"found": "Found", "notfound": "No genre found"}
 EDITION = re.compile(r"\s*[(\[（【][^)\]）】]*[)\]）】]")
 
@@ -153,11 +153,23 @@ def spell(name, known):
 
 
 def by_album(store):
-    """Songs without a genre, by folder."""
+    """Songs that can take a genre, by folder."""
     out = {}
-    for t in store.without_genre():
+    for t in store.genre_songs():
         out.setdefault(os.path.dirname(t["path"]), []).append(t)
     return out
+
+
+def _missing(tracks):
+    return [t for t in tracks if not t["genre"]]
+
+
+def to_write(album, tracks):
+    """The songs a write goes into: for an album whose songs all had genres when looked up, those not already given these;
+    for the rest, only those without a genre, so a genre already there stays."""
+    if ["replaces"] in json.loads(album["flags"]):
+        return [t for t in tracks if t["genre"] != "; ".join(json.loads(album["genres"]))]
+    return _missing(tracks)
 
 
 def describe(tracks):
@@ -166,11 +178,14 @@ def describe(tracks):
     return common("album_artist") or common("artist"), common("album")
 
 
-def targets(store, again=False, text=""):
-    """Albums with songs that have no genre, not yet looked up; with `again`, also those not found or removed before."""
+def targets(store, again=False, text="", tagged=False):
+    """Albums with songs that have no genre, not yet looked up; with `again`, also those not found or removed before;
+    with `tagged`, also albums whose songs all have one, except those given theirs here."""
     done = store.albums(["found"] if again else ["found", "notfound", "dismissed"])
+    written = store.albums(["written"]) if tagged else {}
     needle = text.lower()
-    return {f: ts for f, ts in by_album(store).items() if f not in done and needle in f"{' '.join(describe(ts))} {f}".lower()}
+    return {f: ts for f, ts in by_album(store).items()
+            if (_missing(ts) or tagged and f not in written) and f not in done and needle in f"{' '.join(describe(ts))} {f}".lower()}
 
 
 def _ask(mb, qq, artist, albums, ctx):
@@ -185,8 +200,8 @@ def _ask(mb, qq, artist, albums, ctx):
             ctx.wait(max(s.lim.suspended_until for s in (mb, qq)) - time.monotonic() + 1, tr("Waiting for sources to recover; asking again in {} s"))
 
 
-def run_lookup(store, cfg, ctx, again=False, text=""):
-    albums = targets(store, again, text)
+def run_lookup(store, cfg, ctx, again=False, text="", tagged=False):
+    albums = targets(store, again, text, tagged)
     if not albums:
         ctx.log(tr("No albums to look up"))
         return {}
@@ -220,7 +235,10 @@ def run_lookup(store, cfg, ctx, again=False, text=""):
         status = "found" if found else "notfound"
         for folder, _, _ in group:
             if found:
-                store.save_album(folder, status, list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, found.flags)
+                replaces = not _missing(albums[folder])
+                store.save_album(folder, status, list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, found.flags + [["replaces"]] * replaces)
+                if replaces:  # left unticked: the genres already there may well be better than the artist's
+                    store.set_album([folder], selected=0)
             else:
                 store.save_album(folder, status)
         counts[status] += len(group)
@@ -232,7 +250,7 @@ def run_lookup(store, cfg, ctx, again=False, text=""):
 
 
 def run_write(store, cfg, ctx):
-    """Only into songs that still have no genre when it comes to writing; one that got one meanwhile is left as it is."""
+    """Into the songs `to_write` gives. Unless the album's genres are being replaced, a song that got a genre meanwhile is left as it is."""
     chosen = [a for a in store.albums(["found"]).values() if a["selected"]]
     songs = by_album(store)
     folder, backup = "", None
@@ -249,11 +267,11 @@ def run_write(store, cfg, ctx):
             break
         ctx.progress(n - 1, len(chosen), os.path.basename(a["folder"]))
         genres, failed, ok = json.loads(a["genres"]), len(result["failed"]), result["ok"]
-        tracks = songs.get(a["folder"], [])
+        tracks, replace = to_write(a, songs.get(a["folder"], [])), ["replaces"] in json.loads(a["flags"])
         for t in tracks:
             path = t["path"]
             try:
-                if audio.read_info(path)["genre"]:
+                if not replace and audio.read_info(path)["genre"]:
                     result["stale"].append((path, tr("Already has a genre")))
                     continue
                 audio.write_genres(path, genres, backup)
