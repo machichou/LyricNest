@@ -282,7 +282,7 @@ class App:
         self.albums_target.pack(side="left", padx=8)
         self.btn_genre_lookup = ttk.Button(row, text=tr("Start lookup"), style="Accent.TButton", command=self.lookup_genres)
         self.btn_genre_lookup.pack(side="right")
-        ttk.Label(f, text=tr("Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Albums that have genres are listed unticked; writing one replaces its genres."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(f, text=tr("Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Writing an album that has genres replaces them."), style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
         wrap = self.card(f)
         wrap.pack(fill="both", expand=True)
         self.log_box = tk.Text(wrap, wrap="word", state="disabled", padx=10, pady=8, font=(FONT, 10), **theme.TEXT)

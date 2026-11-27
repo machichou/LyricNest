@@ -66,8 +66,8 @@ ZH = {
     "Also albums that have genres": "也查已有類型的專輯",
     "Replaces the genres already there": "會取代原本的類型",
     "Only where artist, album or path contains:": "只查歌手、專輯或路徑包含：",
-    "Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Albums that have genres are listed unticked; writing one replaces its genres.":
-        "每位歌手查一次：先查 MusicBrainz 上歌手的類型，沒有再查 QQ 音樂。已有類型的專輯查到後預設不勾，勾了寫入會取代原本的類型。",
+    "Looked up once per artist: the artist's genres on MusicBrainz, else an album's on QQ Music. Writing an album that has genres replaces them.":
+        "每位歌手查一次：先查 MusicBrainz 上歌手的類型，沒有再查 QQ 音樂。已有類型的專輯，寫入會取代原本的類型。",
     "Select an album on the left to see where its genres came from and which songs get them.\n\nClick ☑ or press Space to tick or untick. To change the genres, type them below and click Apply to selected.":
         "選左邊的專輯，可以看類型的來源，以及哪些歌曲會寫入。\n\n點 ☑ 或按空白鍵勾選或取消。\n要改類型，在下方輸入後按「套用到選取的專輯」。",
     "Apply to selected": "套用到選取的專輯",

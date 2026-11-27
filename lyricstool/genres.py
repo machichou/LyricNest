@@ -237,8 +237,6 @@ def run_lookup(store, cfg, ctx, again=False, text="", tagged=False):
             if found:
                 replaces = not _missing(albums[folder])
                 store.save_album(folder, status, list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, found.flags + [["replaces"]] * replaces)
-                if replaces:  # left unticked: the genres already there may well be better than the artist's
-                    store.set_album([folder], selected=0)
             else:
                 store.save_album(folder, status)
         counts[status] += len(group)

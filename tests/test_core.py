@@ -1072,7 +1072,7 @@ class Files(unittest.TestCase):
         batch = audio.read_index(result["folder"])
         self.assertEqual(sorted(batch), [os.path.join(self.lib, "a.flac"), os.path.join(self.lib, "other", "c.mp3")], "backed up like lyrics, so Backups can restore it")
 
-    def test_albums_that_have_genres_are_listed_unticked_and_replaced_when_ticked(self):
+    def test_albums_that_have_genres_are_looked_up_again_and_replaced(self):
         for name, genre in (("a.flac", "Jazz"), ("b.mp3", "Rock"), ("c.mp3", "Jazz")):
             self.tag_album(name, "專輯", genre=genre)
         store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
@@ -1089,9 +1089,7 @@ class Files(unittest.TestCase):
         with mock.patch.object(genres, "MusicBrainz", MusicBrainz):
             self.assertEqual(genres.run_lookup(store, cfg, ctx, tagged=True), {"found": 1})
         album = store.albums(["found"])[self.lib]
-        self.assertEqual((json.loads(album["flags"]), album["selected"]), ([["replaces"]], 0))
-        self.assertEqual(genres.run_write(store, cfg, ctx)["ok"], 0, "nothing ticked, nothing written")
-        store.set_album([self.lib], selected=1)
+        self.assertEqual((json.loads(album["flags"]), album["selected"]), ([["replaces"]], 1))
         result = genres.run_write(store, cfg, ctx)
         self.assertEqual((result["ok"], result["stale"]), (2, []), "the song that already says Rock is left alone")
         self.assertEqual([audio.read_info(os.path.join(self.lib, n))["genre"] for n in ("a.flac", "b.mp3", "c.mp3")], ["Rock"] * 3)
