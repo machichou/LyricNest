@@ -26,6 +26,7 @@ from .clean import T2S, fold, has_offset, is_placeholder, last_stamp, sung_lines
 S2T = OpenCC("s2t")
 UA = "LyricNest/1.0 (personal library, slow)"
 MAX_DIFF = 3
+ALBUM_DIFF = 1.5  # seconds; for a song matched by its length alone
 SUSPEND_SECONDS = 600
 QUICK_RETRY = 5  # seconds; a song can afford this much while the other sources are still answering it
 NOISE = re.compile(r"\s*[\(\[][^\)\]]*(remaster|explicit|feat|bonus|deluxe|mono|stereo|version|live|cd only|acoustic|demo|cover)[^\)\]]*[\)\]]"
@@ -106,11 +107,13 @@ def make_query(artist, title, album, length, path, aliases):
     return Query(artist, title, album, length, path, names_for(artist, aliases), titles_for(title))
 
 
-def matches(q, artist_text, song_text, duration):
-    if not duration or abs(duration - q.length) > MAX_DIFF:
-        return False
+def same_artist(q, artist_text):
     a = fold(artist_text)
-    if not any(fold(n) and (fold(n) in a or (len(fold(n)) >= 3 and fuzz.partial_ratio(fold(n), a) >= 90)) for n in q.names):
+    return any(fold(n) and (fold(n) in a or (len(fold(n)) >= 3 and fuzz.partial_ratio(fold(n), a) >= 90)) for n in q.names)
+
+
+def matches(q, artist_text, song_text, duration):
+    if not duration or abs(duration - q.length) > MAX_DIFF or not same_artist(q, artist_text):
         return False
     if set(LANGUAGES.findall(fold(song_text))) != set(LANGUAGES.findall(fold(q.title))):
         return False
@@ -340,6 +343,7 @@ class NetEase:
 
     def __init__(self, ctx):
         self.lim = Limiter("網易雲", 4.0, [60, 180], ctx)
+        self.albums = {}  # the songs of an album asked for, by search: an album's songs are looked up one after another
 
     def _get(self, url):
         def fetch():
@@ -365,13 +369,45 @@ class NetEase:
                 if len(seen) == self.VERSIONS:
                     return instrumental
                 seen.add(s["id"])
-                ly = self._get(f"https://music.163.com/api/song/lyric?id={s['id']}&lv=1&tv=-1")
-                lrc = (ly.get("lrc") or {}).get("lyric") or ""
-                if usable(lrc, q.length):
-                    return Hit(self.label, lrc, matched_artist=who, matched_title=s["name"], matched_length=round(dur, 1))
-                if ly.get("nolyric") or is_placeholder(lrc):
-                    instrumental = instrumental or Hit(self.label, instrumental=True, matched_artist=who, matched_title=s["name"], matched_length=round(dur, 1))
-        return instrumental
+                hit = self._lyrics(q, s)
+                if hit and not hit.instrumental:
+                    return hit
+                instrumental = instrumental or hit
+        return instrumental or self._in_album(q)
+
+    def _lyrics(self, q, s):
+        who = "/".join(a["name"] for a in s.get("ar") or [])
+        dur = round((s.get("dt") or 0) / 1000, 1)
+        ly = self._get(f"https://music.163.com/api/song/lyric?id={s['id']}&lv=1&tv=-1")
+        lrc = (ly.get("lrc") or {}).get("lyric") or ""
+        if usable(lrc, q.length):
+            return Hit(self.label, lrc, matched_artist=who, matched_title=s["name"], matched_length=dur)
+        if ly.get("nolyric") or is_placeholder(lrc):
+            return Hit(self.label, instrumental=True, matched_artist=who, matched_title=s["name"], matched_length=dur)
+        return None
+
+    def _album_songs(self, q):
+        """The artist's albums named like this one, closest name first, each with its songs."""
+        key = (q.names[0], q.album)
+        if key not in self.albums:
+            d = self._get("https://music.163.com/api/cloudsearch/pc?" + urllib.parse.urlencode({"s": f"{q.names[0]} {q.album}", "type": 10, "limit": 10}))
+            found = [a for a in (d.get("result") or {}).get("albums") or []
+                     if same_artist(q, "/".join(x["name"] for x in a.get("artists") or [])) and fuzz.token_set_ratio(fold(q.album), fold(a["name"])) >= 85]
+            found.sort(key=lambda a: -fuzz.ratio(fold(q.album), fold(a["name"])))
+            self.albums[key] = [self._get(f"https://music.163.com/api/v1/album/{a['id']}").get("songs") or [] for a in found]
+        return self.albums[key]
+
+    def _in_album(self, q):
+        """A live or Japanese album is often listed under English or romanised titles ("月の丘" as "A Hill of the Moon - "gift" live ver."),
+        which no title search finds; in the same album the song is the one as long as this one. With the title no help, the length has to be
+        closer than usual and fit one song alone; the review flags the title."""
+        if not q.album:
+            return None
+        for songs in self._album_songs(q):
+            close = [s for s in songs if abs((s.get("dt") or 0) / 1000 - q.length) <= ALBUM_DIFF]
+            if len(close) == 1:
+                return self._lyrics(q, close[0])
+        return None
 
 
 class QQMusic:

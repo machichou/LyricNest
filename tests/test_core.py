@@ -333,6 +333,49 @@ class Matching(unittest.TestCase):
             self.assertIsNone(src.find(self.q))
         self.assertEqual(len(asked), NetEase.VERSIONS)
 
+    def test_netease_finds_a_song_listed_under_another_title_by_its_album_and_length(self):
+        asked = []
+
+        def reply(url, **headers):
+            asked.append(url)
+            if "type=1&" in url:
+                return {"code": 200, "result": {"songs": []}}
+            if "type=10&" in url:
+                return {"code": 200, "result": {"albums": [{"id": 1, "name": "Windswept Adan", "artists": [{"name": "青葉市子"}]},
+                                                           {"id": 2, "name": "\"gift\" BGM", "artists": [{"name": "青葉市子"}]},
+                                                           {"id": 3, "name": "\"gift\" at Sogetsu Hall (Live)", "artists": [{"name": "青葉市子"}]}]}}
+            if "album/2" in url:
+                return {"code": 200, "songs": [{"id": 20, "name": "gift BGM", "ar": [{"name": "青葉市子"}], "dt": 60000}]}
+            if "album/3" in url:
+                return {"code": 200, "songs": [{"id": 30, "name": "Tooi Akogare - \"gift\" live ver.", "ar": [{"name": "青葉市子"}], "dt": 346000},
+                                               {"id": 31, "name": "A Hill of the Moon - \"gift\" live ver.", "ar": [{"name": "青葉市子"}], "dt": 269000}]}
+            return {"code": 200, "lrc": {"lyric": LRC}}
+
+        src = NetEase(jobs.Ctx())
+        src.lim.delay = 0
+        with mock.patch("lyricstool.sources._get_json", side_effect=reply):
+            hit = src.find(make_query("青葉市子", "月の丘", "“gift”", 269.05, "", {}))
+            self.assertEqual((hit.matched_title, hit.matched_length), ("A Hill of the Moon - \"gift\" live ver.", 269))
+            self.assertFalse(any("album/1" in u for u in asked), "an album named otherwise is not asked for")
+            asked.clear()
+            self.assertEqual(src.find(make_query("青葉市子", "遠いあこがれ", "“gift”", 345.5, "", {})).matched_title, "Tooi Akogare - \"gift\" live ver.")
+            self.assertFalse(any("type=10&" in u or "album/" in u for u in asked), "the album's songs are asked for once")
+
+    def test_netease_takes_no_song_of_an_album_that_two_songs_are_as_long_as(self):
+        def reply(url, **headers):
+            if "type=1&" in url:
+                return {"code": 200, "result": {"songs": []}}
+            if "type=10&" in url:
+                return {"code": 200, "result": {"albums": [{"id": 3, "name": "gift", "artists": [{"name": "青葉市子"}]}]}}
+            if "album/3" in url:
+                return {"code": 200, "songs": [{"id": i, "name": "x", "ar": [{"name": "青葉市子"}], "dt": 269000 + i * 1000} for i in range(2)]}
+            raise AssertionError("no lyrics are asked for")
+
+        src = NetEase(jobs.Ctx())
+        src.lim.delay = 0
+        with mock.patch("lyricstool.sources._get_json", side_effect=reply):
+            self.assertIsNone(src.find(make_query("青葉市子", "月の丘", "gift", 269.5, "", {})))
+
     def test_alias_prompt_names_each_artist_without_an_alias_once(self):
         text, n = jobs.alias_prompt(["Lisa Ono", "陳綺貞", "方大同 (feat. 张靓颖)", "Lisa Ono & 陳綺貞"], {"lisa ono": ["小野リサ"]})
         prompt = i18n.tr(jobs.ALIAS_PROMPT)
