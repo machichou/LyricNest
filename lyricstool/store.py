@@ -89,6 +89,9 @@ class Store:
         if "genre" not in {r["name"] for r in self.db.execute("pragma table_info(tracks)")}:
             # from before genres were read: every file is read again on the next scan, as if it had changed
             self.db.executescript("alter table tracks add genre text default ''; update tracks set mtime=0;")
+        # QQ Music's genres (until 1.6) proved too broad to trust: what they found and was not yet written is looked up again
+        self.db.execute("delete from albums where source=? and status='found'", ("QQ 音樂",))
+        self.db.commit()
 
     @property
     def db(self):

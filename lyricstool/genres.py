@@ -8,31 +8,23 @@ import time
 import urllib.parse
 import urllib.request
 from collections import Counter
-from dataclasses import dataclass, field
-
-from rapidfuzz import fuzz
+from dataclasses import dataclass
 
 from . import __version__, audio
-from .clean import T2S, fold
+from .clean import fold
 from .i18n import tr
 from .jobs import scan_one
-from .sources import S2T, Busy, Limiter, Retry, _get_json, artist_parts
+from .sources import Busy, Limiter, Retry, _get_json, artist_parts
 
 log = logging.getLogger("lyricstool")
-QQ_ALBUMS = 2  # an artist's albums asked about on QQ Music before giving up on the artist
 PATIENCE = 3  # rests waited out for one album before the lookup stops
 MOST = 3  # genres kept per album, the most voted first; past that MusicBrainz lists what only one or two people thought
 UA = f"LyricNest/{__version__} ( https://github.com/machichou/LyricNest )"  # MusicBrainz asks every program to say who it is
 UPPER = {"edm", "idm", "ebm", "uk", "us", "dj"}
 LOWER = {"and", "of", "n"}  # inside a name, as in Drum and Bass
-# QQ Music's genres come in Chinese or English; in Chinese, these are the ones it uses, with the English the rest of a library has.
-QQ_GENRES = {"流行": "Pop", "摇滚": "Rock", "民谣": "Folk", "电子": "Electronic", "爵士": "Jazz", "古典": "Classical", "嘻哈": "Hip Hop", "说唱": "Hip Hop",
-             "轻音乐": "Easy Listening", "新世纪": "New Age", "乡村": "Country", "蓝调": "Blues", "金属": "Metal", "朋克": "Punk", "雷鬼": "Reggae",
-             "拉丁": "Latin", "世界音乐": "World", "原声": "Soundtrack", "影视原声": "Soundtrack", "舞曲": "Dance", "另类": "Alternative", "独立": "Indie",
-             "后摇": "Post-Rock", "实验": "Experimental", "灵魂乐": "Soul", "儿童": "Children's Music", "动漫": "Anime"}
-FLAGS = {"broad": "QQ Music's genres are broad", "untranslated": "A genre from QQ Music with no English name", "replaces": "Replaces the genres already there"}
+REGIONAL = {"Mandopop", "Cantopop"}  # Apple Music files most Chinese-language releases under these, whatever they sound like
+FLAGS = {"replaces": "Replaces the genres already there"}
 STATUS = {"found": "Found", "notfound": "No genre found"}
-EDITION = re.compile(r"\s*[(\[（【][^)\]）】]*[)\]）】]")
 
 
 @dataclass
@@ -40,13 +32,6 @@ class Found:
     genres: list
     source: str
     matched: str
-    flags: list = field(default_factory=list)
-
-
-def _same_title(tag, other):
-    """Whole titles, after anything in brackets, as (Deluxe Edition) or （黑胶版）: "Summer" is not "Summer Hits 2010"."""
-    a, b = fold(EDITION.sub("", tag) or tag), fold(EDITION.sub("", other) or other)
-    return bool(a and b) and fuzz.ratio(a, b) >= 90
 
 
 def lead(artist):
@@ -54,10 +39,9 @@ def lead(artist):
     return (artist_parts(artist) or [artist])[0]
 
 
-def _same_artist(tag, credited):
-    """Loose, for an album whose title already matched."""
-    a, c = fold(lead(tag)), fold(credited)
-    return bool(a and c) and (a in c or fuzz.token_set_ratio(a, c) >= 90)
+def _credited(tag, credited):
+    """The tag's lead artist is one of those credited, as a whole name: "hue" is not Hue Thompson."""
+    return fold(lead(tag)) in {fold(p) for p in artist_parts(credited)}
 
 
 def _is_artist(tag, names):
@@ -108,33 +92,22 @@ class MusicBrainz:
         return None
 
 
-class QQGenres:
-    label = "QQ 音樂"
+class AppleMusic:
+    label = "Apple Music"
 
     def __init__(self, ctx):
-        self.lim = Limiter("QQ 音樂", 2.0, [15], ctx)
+        self.lim = Limiter("Apple Music", 3.0, [15], ctx)  # Apple allows about 20 searches a minute
 
-    def _get(self, url):
-        return self.lim.call(lambda: _get_json(url, Referer="https://y.qq.com/")) or {}
-
-    def _search(self, artist, album):
-        """By artist and album, then by album alone, as MusicBrainz is searched."""
-        for key in dict.fromkeys(T2S.convert(k) for k in (f"{artist} {album}", album)):
-            found = self._get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?" + urllib.parse.urlencode({"key": key, "format": "json"}))
-            yield from ((found.get("data") or {}).get("album") or {}).get("itemlist") or []
-
-    def find(self, artist, album):
-        """QQ Music has genres for albums only."""
-        for a in self._search(artist, album):
-            if not (_same_title(album, a.get("name") or "") and _same_artist(artist, a.get("singer") or "")):
-                continue
-            d = self._get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?" + urllib.parse.urlencode({"albummid": a["mid"], "format": "json"})).get("data") or {}
-            genres = [re.sub(r"[^\x00-\x7f]+", "", g).strip() or QQ_GENRES.get(g.strip(), g.strip()) for g in (d.get("genre") or "").split("/") if g.strip()]  # "Pop 流行": the English
-            if not genres:
-                return None
-            flags = [["broad"]] + ([["untranslated"]] if not all(g.isascii() for g in genres) else [])
-            return Found([S2T.convert(g) for g in genres], self.label, S2T.convert(f"{d.get('singername') or a.get('singer')} - {d.get('name') or a.get('name')}"), flags)
-        return None
+    def find(self, artist):
+        """Apple Music files each album under one genre; the artist's are those most of its albums have.
+        Taiwan's store, where Chinese-language artists go by the names their tags use, not by English ones; the genres asked for in English."""
+        url = "https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": lead(artist), "entity": "album", "limit": 50, "country": "TW", "lang": "en_us"})
+        albums = [a for a in (self.lim.call(lambda: _get_json(url)) or {}).get("results") or [] if _credited(artist, a.get("artistName") or "")]
+        seen = Counter(a["primaryGenreName"] for a in albums if a.get("primaryGenreName") and a["primaryGenreName"] not in REGIONAL)
+        if not seen:
+            return None
+        top = seen.most_common(1)[0][1]
+        return Found([g for g, n in seen.most_common(MOST) if n == top], self.label, albums[0]["artistName"])
 
 
 def spellings(store):
@@ -147,7 +120,7 @@ def spellings(store):
 
 
 def spell(name, known):
-    """MusicBrainz writes genres in lower case; a library mostly has them capitalised. Words already capitalised, as QQ Music sends them, stay so."""
+    """MusicBrainz writes genres in lower case; a library mostly has them capitalised. Words already capitalised, as Apple Music sends them, stay so."""
     word = lambda m: m[0].upper() if m[0] in UPPER else m[0] if m[0] in LOWER and m.start() else m[0][0].upper() + m[0][1:]
     return known.get(fold(name)) or re.sub(r"\b[a-z][a-z']*", word, name)
 
@@ -188,16 +161,16 @@ def targets(store, again=False, text="", tagged=False):
             if (_missing(ts) or tagged and f not in written) and f not in done and needle in f"{' '.join(describe(ts))} {f}".lower()}
 
 
-def _ask(mb, qq, artist, albums, ctx):
-    """The artist on MusicBrainz, which splits genres finer; else the first of the artist's albums QQ Music has a genre for.
+def _ask(mb, apple, artist, ctx):
+    """The artist on MusicBrainz, which splits genres finer; else on Apple Music.
     A source that keeps refusing is waited for a few times; still refusing then raises Busy."""
     for attempt in range(PATIENCE + 1):
         try:
-            return mb.find(artist) or next((f for f in (qq.find(artist, a) for a in albums[:QQ_ALBUMS]) if f), None)
+            return mb.find(artist) or apple.find(artist)
         except Busy:
             if attempt == PATIENCE or ctx.cancelled():
                 raise
-            ctx.wait(max(s.lim.suspended_until for s in (mb, qq)) - time.monotonic() + 1, tr("Waiting for sources to recover; asking again in {} s"))
+            ctx.wait(max(s.lim.suspended_until for s in (mb, apple)) - time.monotonic() + 1, tr("Waiting for sources to recover; asking again in {} s"))
 
 
 def run_lookup(store, cfg, ctx, again=False, text="", tagged=False):
@@ -209,7 +182,7 @@ def run_lookup(store, cfg, ctx, again=False, text="", tagged=False):
     for folder, tracks in albums.items():
         artist, album = describe(tracks)
         artists.setdefault(fold(lead(artist)), []).append((folder, artist, album))
-    mb, qq = MusicBrainz(ctx), QQGenres(ctx)
+    mb, apple = MusicBrainz(ctx), AppleMusic(ctx)
     known = spellings(store)
     counts = Counter()
     for n, group in enumerate(artists.values(), 1):
@@ -223,7 +196,7 @@ def run_lookup(store, cfg, ctx, again=False, text="", tagged=False):
             counts["notfound"] += len(group)
             continue
         try:
-            found = _ask(mb, qq, artist, [album for _, _, album in group if album], ctx)
+            found = _ask(mb, apple, artist, ctx)
         except Busy:
             if not ctx.cancelled():
                 ctx.log(tr("The sources keep refusing; stopped. Look up again later to carry on"))
@@ -236,7 +209,7 @@ def run_lookup(store, cfg, ctx, again=False, text="", tagged=False):
         for folder, _, _ in group:
             if found:
                 replaces = not _missing(albums[folder])
-                store.save_album(folder, status, list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, found.flags + [["replaces"]] * replaces)
+                store.save_album(folder, status, list(dict.fromkeys(spell(g, known) for g in found.genres)), found.source, found.matched, [["replaces"]] * replaces)
             else:
                 store.save_album(folder, status)
         counts[status] += len(group)

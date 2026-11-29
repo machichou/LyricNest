@@ -89,7 +89,7 @@ class Languages(unittest.TestCase):
     def test_the_code_is_written_in_english(self):
         """Chinese is left only in values kept in the database and in the names of examples; an f-string with Chinese in it fails here too."""
         cjk = re.compile("[　-〿぀-ヿ㐀-鿿＀-￯]")
-        typed = {"＝", *genres.QQ_GENRES}  # what people type into the alias box, and QQ Music's genre names: read and never shown
+        typed = {"＝"}  # what people type into the alias box: read and never shown
         left = [f"{name}:{n.lineno} {n.value!r}" for name, _, consts in self.code() for n in consts
                 if cjk.search(n.value) and n.value not in i18n.STORED and n.value not in i18n.ZH and n.value not in typed]
         self.assertEqual(left, [])
@@ -1124,17 +1124,17 @@ class Files(unittest.TestCase):
             def find(self, artist):
                 asked.append(("MusicBrainz", artist))
 
-        class QQ:
+        class Apple:
             def __init__(self, ctx):
                 pass
 
-            def find(self, artist, album):
-                asked.append(("QQ", artist, album))
-                return genres.Found(["hip hop", "jazz rap"], "QQ 音樂", f"{artist} - {album}") if album == "別張" else None
+            def find(self, artist):
+                asked.append(("Apple", artist))
+                return genres.Found(["hip hop", "jazz rap"], "Apple Music", artist)
 
-        with mock.patch.object(genres, "MusicBrainz", MusicBrainz), mock.patch.object(genres, "QQGenres", QQ):
+        with mock.patch.object(genres, "MusicBrainz", MusicBrainz), mock.patch.object(genres, "AppleMusic", Apple):
             self.assertEqual(genres.run_lookup(store, cfg, ctx), {"found": 2})
-            self.assertEqual(asked, [("MusicBrainz", "歌手"), ("QQ", "歌手", "專輯"), ("QQ", "歌手", "別張")], "one artist, asked once; QQ Music album by album")
+            self.assertEqual(asked, [("MusicBrainz", "歌手"), ("Apple", "歌手")], "one artist, asked once, Apple Music only when MusicBrainz has nothing")
             self.assertEqual(genres.run_lookup(store, cfg, ctx), {}, "not asked again")
         found = store.albums(["found"])
         self.assertEqual(sorted(found), [self.lib, os.path.join(self.lib, "other")], "every album of the artist")
@@ -1193,6 +1193,17 @@ class Files(unittest.TestCase):
         self.addCleanup(store.db.close)
         self.assertEqual(dict(store.db.execute("select mtime,genre from tracks").fetchone()), {"mtime": 0, "genre": ""})
 
+    def test_genres_found_on_qq_music_and_not_written_are_looked_up_again(self):
+        path = os.path.join(self.d, "s.sqlite")
+        store = Store(path)
+        store.save_album("a", "found", ["Pop"], "QQ 音樂")
+        store.save_album("b", "written", ["Pop"], "QQ 音樂")
+        store.save_album("c", "found", ["Rock"], "MusicBrainz")
+        store.db.close()
+        store = Store(path)
+        self.addCleanup(store.db.close)
+        self.assertEqual(sorted(store.albums(["found", "written"])), ["b", "c"])
+
 
 class GenreSources(unittest.TestCase):
     def answers(self, replies):
@@ -1221,16 +1232,18 @@ class GenreSources(unittest.TestCase):
         with self.answers({"artist?": {"artists": [egg]}}):
             self.assertIsNone(mb.find("蛋堡"))
 
-    def test_qq_music_genres_in_english(self):
-        qq = genres.QQGenres(jobs.Ctx())
-        qq.lim.delay = 0
-        for genre, expected, flags in (("Pop 流行", ["Pop"], [["broad"]]), ("Rap/Hip Hop", ["Rap", "Hip Hop"], [["broad"]]), ("摇滚", ["Rock"], [["broad"]]),
-                                       ("古风", ["古風"], [["broad"], ["untranslated"]])):
-            replies = {"smartbox": {"data": {"album": {"itemlist": [{"name": "月光", "singer": "蛋堡", "mid": "m1"}]}}},
-                       "album_info": {"data": {"name": "月光", "singername": "蛋堡", "genre": genre}}}
-            with self.answers(replies):
-                found = qq.find("蛋堡 Soft Lipa", "月光")
-            self.assertEqual((found.genres, found.flags), (expected, flags), genre)
+    def test_apple_music_by_artist(self):
+        apple = genres.AppleMusic(jobs.Ctx())
+        apple.lim.delay = 0
+        album = lambda artist, genre: {"artistName": artist, "primaryGenreName": genre}
+        results = [album("deca joins", "Indie Rock"), album("deca joins", "Mandopop"), album("deca joins", "Mandopop"), album("deca joins", "Mandopop"),
+                   album("deca joins & 陳嫺靜", "Indie Rock"), album("deca joins", "Rock & Roll"), album("Hue Thompson", "Country"), album("Hue Thompson", "Country"),
+                   album("傷心欲絕", "Indie Rock"), album("傷心欲絕", "Chinese Alt"), album("陳綺貞", "Mandopop")]
+        with self.answers({"itunes": {"results": results}}):
+            self.assertEqual(apple.find("deca joins").genres, ["Indie Rock"], "most albums' genre; Mandopop says where, not how it sounds")
+            self.assertEqual(apple.find("傷心欲絕").genres, ["Indie Rock", "Chinese Alt"], "a tie keeps both")
+            self.assertIsNone(apple.find("陳綺貞"), "only Mandopop")
+            self.assertIsNone(apple.find("hue"), "Hue Thompson is someone else")
 
 
 if __name__ == "__main__":
