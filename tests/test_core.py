@@ -16,6 +16,7 @@ import time
 import unittest
 import urllib.parse
 import wave
+import xml.etree.ElementTree as ET
 from unittest import mock
 
 from mutagen.flac import FLAC
@@ -24,7 +25,7 @@ from mutagen.id3 import ID3, TALB, TCON
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lyricstool import audio, genres, i18n, jobs
 from lyricstool.clean import clean_lrc, is_credit, strip_credits
-from lyricstool.sources import Busy, Hit, Lane, Limiter, NetEase, Paused, OnlineLrclib, QQMusic, Retry, build_sources, Sidecar, make_query, matches, names_for, usable
+from lyricstool.sources import Busy, Hit, Lane, Limiter, NetEase, Paused, OnlineLrclib, PetitLyrics, QQMusic, Retry, build_sources, Sidecar, make_query, matches, names_for, usable
 from lyricstool.store import Store, data_dir, default_config, text_hash
 
 i18n.use("zh-TW")  # the texts expected below are the Chinese ones
@@ -383,8 +384,41 @@ class Matching(unittest.TestCase):
         self.assertEqual((text[len(prompt):].split("\n"), n), (["张靓颖", "方大同", "陳綺貞"], 3))
 
     def test_sources_ask_netease_before_lrclib(self):
-        cfg = {"sources": {"sidecar": True, "lrcget": True, "lrclib": True, "netease": True, "qq": True, "kugou": True}, "lrcget_db": "", "lrclib_db": ""}
-        self.assertEqual([s.label for s in build_sources(cfg, jobs.Ctx())], [".lrc 外掛檔", "網易雲", "LRCLIB（線上）", "QQ 音樂", "酷狗"])
+        cfg = {"sources": {"sidecar": True, "lrcget": True, "lrclib": True, "netease": True, "qq": True, "kugou": True, "petitlyrics": True}, "lrcget_db": "", "lrclib_db": ""}
+        self.assertEqual([s.label for s in build_sources(cfg, jobs.Ctx())], [".lrc 外掛檔", "網易雲", "LRCLIB（線上）", "QQ 音樂", "酷狗", "PetitLyrics"])
+
+    def test_petitlyrics_takes_the_version_as_long_as_the_song_and_times_each_line_by_its_first_character(self):
+        def wsy(*lines):
+            body = "".join(f"<line><linestring>{text}</linestring><wordnum>2</wordnum><word><starttime>{ms}</starttime><wordstring>{text[0]}</wordstring></word>"
+                           f"<word><starttime>{ms + 400}</starttime><wordstring>{text[1:]}</wordstring></word></line>" for text, ms in lines)
+            return base64.b64encode(f"<wsy><linenum>{len(lines)}</linenum>{body}</wsy>".encode()).decode()
+
+        timed = wsy(("なぜ めぐり逢うのかを", 34535), ("私たちは 何も知らない", 60406), ("どこにいたの", 125000))
+        asked = []
+
+        def reply(url, form):
+            asked.append(form)
+            if "key_lyricsId" in form:
+                return ET.fromstring(f"<response><songs><song><lyricsId>2</lyricsId><lyricsData>{timed}</lyricsData></song></songs></response>")
+            # a search sends the lyrics of its first song only, here a version of another length
+            return ET.fromstring(f"""<response><songs><song><lyricsId>1</lyricsId><title>糸</title><artist>中島 みゆき</artist><duration>306990</duration><lyricsData>{timed}</lyricsData></song>
+                                     <song><lyricsId>2</lyricsId><title>糸</title><artist>中島 みゆき</artist><duration>241533</duration><lyricsData></lyricsData></song></songs></response>""")
+
+        src = PetitLyrics(jobs.Ctx())
+        src.lim.delay = 0
+        with mock.patch("lyricstool.sources._post_xml", side_effect=reply):
+            hit = src.find(make_query("中島みゆき", "糸", "", 241.0, "", {}))
+        self.assertEqual(hit.lrc, "[00:34.54]なぜ めぐり逢うのかを\n[01:00.41]私たちは 何も知らない\n[02:05.00]どこにいたの")
+        self.assertEqual((hit.matched_artist, hit.matched_length), ("中島 みゆき", 241.5))
+        self.assertEqual(asked[-1]["key_lyricsId"], "2")
+
+    def test_petitlyrics_untimed_lyrics_are_not_taken(self):
+        plain = base64.b64encode("頼りない足で歩く\r\nいつか来た道を\r\n何度も 何度も 歩く".encode()).decode()
+        src = PetitLyrics(jobs.Ctx())
+        src.lim.delay = 0
+        song = f"<response><songs><song><lyricsId>1</lyricsId><title>いりぐちでぐち</title><artist>青葉市子</artist><duration>200000</duration><lyricsData>{plain}</lyricsData></song></songs></response>"
+        with mock.patch("lyricstool.sources._post_xml", side_effect=lambda url, form: ET.fromstring(song)):
+            self.assertIsNone(src.find(make_query("青葉市子", "いりぐちでぐち", "", 200, "", {})))
 
     def test_multi_artist_tag(self):
         self.assertIn("蛋堡 Soft Lipa", names_for("黃玠/蛋堡 Soft Lipa", {}))

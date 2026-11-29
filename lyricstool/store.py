@@ -50,7 +50,7 @@ def default_config():
             "remove_credits": True,
             "backup_enabled": True,
             "skip_albums": False,
-            "sources": {"sidecar": True, "lrcget": True, "lrclib": True, "netease": True, "qq": True, "kugou": True},
+            "sources": {"sidecar": True, "lrcget": True, "lrclib": True, "netease": True, "qq": True, "kugou": True, "petitlyrics": True},
             "aliases": {},
             "language": i18n.system_language()}
 

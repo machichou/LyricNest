@@ -11,6 +11,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 import yaml
@@ -464,6 +465,56 @@ class Kugou:
         return None
 
 
+def _post_xml(url, form):
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(), headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return ET.fromstring(r.read())
+    except (OSError, ET.ParseError) as e:
+        raise Retry() from e
+
+
+def _petit_lrc(wsy):
+    """PetitLyrics times each character; a line takes the time of its first."""
+    out = []
+    for line in ET.fromstring(wsy).iter("line"):
+        start = line.findtext("word/starttime")
+        if start is not None and int(start) >= 0:
+            cs = (int(start) + 5) // 10  # in hundredths, rounded in whole numbers: 34.535 s as a float rounds down
+            out.append(f"[{cs // 6000:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}]{line.findtext('linestring') or ''}")
+    return "\n".join(out)
+
+
+class PetitLyrics:
+    """プチリリ: Japanese songs the Chinese services lack, timed by the publisher. It has no public API; this is the one its own
+    Android app and player plugins call."""
+    label = "PetitLyrics"
+    URL = "https://p1.petitlyrics.com/api/GetPetitLyricsData.php"
+    FORM = {"lyricsType": 3, "clientAppId": "p1110417", "terminalType": 10}  # 3: timed lyrics where there are any
+
+    def __init__(self, ctx):
+        self.lim = Limiter("PetitLyrics", 2.0, [15], ctx)
+
+    def _songs(self, **form):
+        return list(self.lim.call(lambda: _post_xml(self.URL, {**self.FORM, **form})).iter("song"))
+
+    def find(self, q):
+        for name in q.names[:2]:
+            for s in self._songs(key_title=q.search_title, key_artist=name, maxCount=10):
+                who = s.findtext("artist") or ""
+                dur = int(s.findtext("duration") or 0) / 1000
+                # it spaces Japanese names ("中島 みゆき") where tags mostly do not
+                if not matches(q, f"{who} {who.replace(' ', '')}", s.findtext("title") or "", dur):
+                    continue
+                data = s.findtext("lyricsData") or ""
+                if not data:  # a search sends the lyrics of its first song only
+                    data = next((x.findtext("lyricsData") or "" for x in self._songs(key_lyricsId=s.findtext("lyricsId"))), "")
+                text = base64.b64decode(data).decode("utf-8", "replace")
+                lrc = _petit_lrc(text) if text.startswith("<wsy>") else ""  # anything else is untimed
+                if usable(lrc, q.length):
+                    return Hit(self.label, lrc, matched_artist=who, matched_title=s.findtext("title"), matched_length=round(dur, 1))
+        return None
+
 def build_sources(cfg, ctx):
     """Cheapest first, so online services are only asked about what nothing local knows; among those, NetEase first, as it found most."""
     out = []
@@ -490,4 +541,6 @@ def build_sources(cfg, ctx):
         out.append(QQMusic(ctx))
     if on.get("kugou"):
         out.append(Kugou(ctx))
+    if on.get("petitlyrics"):
+        out.append(PetitLyrics(ctx))
     return out

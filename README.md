@@ -2,7 +2,7 @@
 
 # LyricNest
 
-**Synced lyrics for your whole music library, from 6 free sources at once.**
+**Synced lyrics for your whole music library, from 7 free sources at once.**
 
 **English** &nbsp;·&nbsp; [繁體中文](README.zh-TW.md)
 
@@ -12,6 +12,7 @@
 ![NetEase](https://img.shields.io/badge/-NetEase-c20c0c?style=for-the-badge)
 ![QQ Music](https://img.shields.io/badge/-QQ%20Music-31c27c?style=for-the-badge)
 ![Kugou](https://img.shields.io/badge/-Kugou-2ca2f9?style=for-the-badge)
+![PetitLyrics](https://img.shields.io/badge/-PetitLyrics-e4007f?style=for-the-badge)
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078D4?logo=windows&logoColor=white)
 ![Formats](https://img.shields.io/badge/writes-FLAC%20%C2%B7%20MP3-38d591)
@@ -32,7 +33,7 @@ Many music players only show lyrics embedded in the file. LyricNest finds time-s
 <tr>
 <td width="50%" valign="top">
 
-### 🔎 6 sources at once
+### 🔎 7 sources at once
 
 The first good match wins. Busy sources are retried on their own.
 
@@ -87,7 +88,7 @@ Artist aliases, folders to skip, album skipping, English or 繁體中文.
 ```mermaid
 flowchart LR
     lib[("Music folder<br>FLAC · MP3")] -->|scan| over["Overview<br>what has lyrics, what doesn't"]
-    over --> ask{{"Look up, all at once<br>.lrc file · LRCGET · LRCLIB<br>NetEase · QQ Music · Kugou"}}
+    over --> ask{{"Look up, all at once<br>.lrc file · LRCGET · LRCLIB<br>NetEase · QQ Music · Kugou · PetitLyrics"}}
     ask -->|first good match| clean["Clean up<br>credits out · Simplified → Traditional"]
     clean --> review["Review list<br>flags for anything odd"]
     review -->|you tick and confirm| write["Back up, write, verify"]
