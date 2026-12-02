@@ -145,21 +145,26 @@ def scan_one(store, path, ext, st):
 
 
 def suggest_cleanups(store, credits, stamps):
-    """Credit lines inside lyrics that are already embedded, and stamps finer than hundredths.
+    """Credit lines inside lyrics that are already embedded, synced or plain, and stamps finer than hundredths.
     Too few sung lines left means the lyric is mostly credits: those stay."""
     n = 0
-    for t in store.db.execute("select path,lyrics from tracks where state='synced'").fetchall():
+    for t in store.db.execute("select path,lyrics,state from tracks where state in ('synced','plain')").fetchall():
         lrc, gone = strip_credits(t["lyrics"]) if credits else (t["lyrics"], [])
-        if not (gone and is_synced(lrc) and len(sung_lines(lrc)) >= 3):  # with nothing gone, its rejoined line endings are no change worth writing
+        if not (gone and lyric_state(lrc) == t["state"] and len(lyric_lines(lrc)) >= 3):  # with nothing gone, its rejoined line endings are no change worth writing
             lrc, gone = t["lyrics"], []
         fixed = two_digit_stamps(lrc) if stamps else lrc
         flags = [["two_digits"]] if fixed != lrc else []
         if fixed != t["lyrics"]:
-            if store.put_item(t["path"], "cleanup", "現有歌詞", fixed, gone, flags, len(sung_lines(fixed)), "", 0, text_hash(t["lyrics"])) == "added":
+            if store.put_item(t["path"], "cleanup", "現有歌詞", fixed, gone, flags, len(lyric_lines(fixed)), "", 0, text_hash(t["lyrics"])) == "added":
                 n += 1
         else:
             store.drop_pending(t["path"], "cleanup")
     return n
+
+
+def lyric_lines(lyrics):
+    """Sung lines of synced lyrics; of plain ones, every line with words."""
+    return sung_lines(lyrics) if is_synced(lyrics) else [x for x in lyrics.splitlines() if x.strip()]
 
 
 def flags_for(track, hit, cleaned):

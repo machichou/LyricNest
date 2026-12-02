@@ -1106,6 +1106,17 @@ class Files(unittest.TestCase):
         jobs.run_scan(store, self.config(), ctx)
         self.assertEqual(store.pending_items(), [])
 
+    def test_credits_in_plain_lyrics_are_suggested_too(self):
+        store, ctx = Store(os.path.join(self.d, "s.sqlite")), jobs.Ctx()
+        path = os.path.join(self.lib, "a.flac")
+        audio.write_lyrics(path, "作詞 : 이루리\n製作人 : 이루리\n어떻게 생각할까\n\n내 마음속까지\n어떻게 말을 할까", self.backup)
+        jobs.run_scan(store, self.config(), ctx)
+        it = store.pending_items()[0]
+        self.assertEqual((it["lrc"], it["lines"], jobs.action_text(it)), ("어떻게 생각할까\n\n내 마음속까지\n어떻게 말을 할까", 3, "刪除 2 行製作名單"))
+        self.assertEqual(jobs.run_write(store, self.config(), ctx)["ok"], 1)
+        jobs.run_scan(store, self.config(), ctx)
+        self.assertEqual((store.track(path)["state"], store.pending_items()), ("plain", []))
+
     def test_genres_write_then_restore_every_format(self):
         for name in os.listdir(self.lib):
             path = os.path.join(self.lib, name)

@@ -164,12 +164,15 @@ def clean_lrc(raw, title="", names=(), convert=True, strip=True):
 
 
 def strip_credits(lyrics):
-    """Remove only credit lines from lyrics already embedded; every other line stays exactly as it was."""
+    """Remove only credit lines from lyrics already embedded; every other line stays exactly as it was.
+    In synced lyrics only timed lines are looked at, as the untimed ones are tags like [ar:…]."""
+    plain = not is_synced(lyrics)
     keep, gone = [], []
     for line in (lyrics or "").splitlines():
         m = STAMPED.match(line.strip())
-        if m and is_credit(m[2]):
-            gone.append(m[2].strip())
+        body = m[2] if m else line if plain else ""
+        if is_credit(body):
+            gone.append(body.strip())
         else:
             keep.append(line)
     return "\n".join(keep), gone
