@@ -313,6 +313,7 @@ class App:
         ttk.Button(bot, text=tr("Tick all"), command=lambda: self.check_albums(True)).pack(side="left")
         ttk.Button(bot, text=tr("Untick all"), command=lambda: self.check_albums(False)).pack(side="left", padx=6)
         ttk.Button(bot, text=tr("Remove selected albums"), command=self.dismiss_albums).pack(side="left", padx=6)
+        ttk.Button(bot, text=tr("Remove all"), command=self.dismiss_all_albums).pack(side="left")
         ttk.Label(bot, text=tr("Genres:")).pack(side="left", padx=(self.px(18), 0))
         self.v_genre_edit = tk.StringVar()
         ttk.Entry(bot, textvariable=self.v_genre_edit, width=26).pack(side="left", padx=6)
@@ -870,10 +871,14 @@ class App:
         self.store.set_album([f for f, (a, _) in self.album_rows.items() if a["status"] == "found"], selected=int(on))
         self.fill_albums()
 
-    def dismiss_albums(self):
-        self.store.set_album(list(self.album_tree.selection()), status="dismissed")
+    def dismiss_albums(self, folders=None):
+        self.store.set_album(folders or list(self.album_tree.selection()), status="dismissed")
         self.fill_albums()
         self.count_albums()
+
+    def dismiss_all_albums(self):
+        if self.album_rows and dialogs.askyesno(tr("Remove all"), tr("Remove all {n} albums from this list?\nThey are looked up again only with “Also albums not found or removed before” ticked.", n=len(self.album_rows))):
+            self.dismiss_albums(list(self.album_rows))
 
     def set_genres(self):
         names, sel = split_names(self.v_genre_edit.get().replace(";", ",")), self.album_tree.selection()

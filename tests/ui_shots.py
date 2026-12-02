@@ -208,6 +208,16 @@ with mock.patch("lyricstool.app.dialogs") as box, mock.patch("lyricstool.app.fil
     check("its details go with it", "從左側選取歌曲" in app.preview.get("1.0", "end"), True)
     check("reason shown", any(app.reason_tree.set(i, "Reason") == "已從清單移除" for i in app.reason_tree.get_children()), True)
 
+    # Removing every album at once asks first.
+    store.save_album(lib, "notfound")
+    app.fill_albums()
+    box.askyesno.return_value = False
+    app.dismiss_all_albums()
+    check("answering no keeps the albums", len(app.album_tree.get_children()), 1)
+    box.askyesno.return_value = True
+    app.dismiss_all_albums()
+    check("answering yes removes them all", (len(app.album_tree.get_children()), store.albums(["dismissed"]).keys() == {lib}), (0, True))
+
     # Looking up, with a source that answers.
     app.v_notfound.set(True)
     app.count_targets()

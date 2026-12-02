@@ -72,6 +72,9 @@ ZH = {
         "選左邊的專輯，可以看類型的來源，以及哪些歌曲會寫入。\n\n點 ☑ 或按空白鍵勾選或取消。\n要改類型，在下方輸入後按「套用到選取的專輯」。",
     "Apply to selected": "套用到選取的專輯",
     "Remove selected albums": "移除選取的專輯",
+    "Remove all": "移除全部",
+    "Remove all {n} albums from this list?\nThey are looked up again only with “Also albums not found or removed before” ticked.":
+        "確定要從清單移除全部 {n} 張專輯嗎？\n之後要勾「也查之前找不到或已移除的專輯」才會再查。",
     "Back up and write ({n} albums)": "備份並寫入 {n} 張專輯",
     "Write ({n} albums)": "寫入 {n} 張專輯",
     "Select albums on the left and type their genres, separated by commas.": "請先選左邊的專輯，再輸入類型，多個類型用逗號分隔。",
