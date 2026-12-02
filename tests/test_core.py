@@ -1091,12 +1091,18 @@ class Files(unittest.TestCase):
         self.assertEqual(store.pending_items()[0]["lrc"], three, "off: only the credit goes, the stamps stay")
         jobs.run_scan(store, self.config(remove_credits=False), ctx)
         it = store.pending_items()[0]
-        self.assertEqual((it["lrc"], jobs.action_text(it)), ("[00:01.00]作曲 : 某人\n" + LRC, "時間標籤改成 2 位數"))
+        self.assertEqual((it["lrc"], jobs.action_text(it)), ("[00:01.00]作曲 : 某人\n" + LRC, "時間標籤改成 2 位數（有些播放器只讀得到 2 位數）"))
         jobs.run_scan(store, self.config(), ctx)
         it = store.pending_items()[0]
-        self.assertEqual((it["lrc"], jobs.action_text(it)), (LRC, "刪除 1 行製作名單；時間標籤改成 2 位數"))
+        self.assertEqual((it["lrc"], jobs.action_text(it)), (LRC, "刪除 1 行製作名單；時間標籤改成 2 位數（有些播放器只讀得到 2 位數）"))
         self.assertEqual(jobs.run_write(store, self.config(), ctx)["ok"], 1)
         self.assertEqual(audio.read_info(path)["lyrics"], LRC)
+        jobs.run_scan(store, self.config(), ctx)
+        self.assertEqual(store.pending_items(), [])
+
+    def test_lyrics_with_nothing_to_clean_are_not_suggested_whatever_their_line_endings(self):
+        store, ctx = Store(os.path.join(self.d, "s.sqlite")), jobs.Ctx()
+        audio.write_lyrics(os.path.join(self.lib, "a.flac"), LRC.replace("\n", "\r\n") + "\r\n", self.backup)
         jobs.run_scan(store, self.config(), ctx)
         self.assertEqual(store.pending_items(), [])
 

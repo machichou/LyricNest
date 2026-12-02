@@ -29,7 +29,7 @@ KIND_NAMES = {"new": "New lyrics", "cleanup": "Lyrics cleanup"}
 # Stored as [code] or [code, number] and worded when shown, so a flag reads in the language of the day.
 FLAGS = {"length_diff": "Length differs by {n:.1f} s", "few_lines": "Only {n} lines", "ends_early": "Lyrics end before the middle of the song", "masked": "Some words are masked (*)",
          "title_differs": "Title is not an exact match", "replaces_plain": "Replaces plain lyrics",
-         "said_instrumental": "A source or an earlier lookup says instrumental", "two_digits": "Timestamps cut to 2 decimal places"}
+         "said_instrumental": "A source or an earlier lookup says instrumental", "two_digits": "Timestamps cut to 2 decimal places, the only kind some players read"}
 
 
 class Ctx:
@@ -150,7 +150,7 @@ def suggest_cleanups(store, credits, stamps):
     n = 0
     for t in store.db.execute("select path,lyrics from tracks where state='synced'").fetchall():
         lrc, gone = strip_credits(t["lyrics"]) if credits else (t["lyrics"], [])
-        if gone and not (is_synced(lrc) and len(sung_lines(lrc)) >= 3):
+        if not (gone and is_synced(lrc) and len(sung_lines(lrc)) >= 3):  # with nothing gone, its rejoined line endings are no change worth writing
             lrc, gone = t["lyrics"], []
         fixed = two_digit_stamps(lrc) if stamps else lrc
         flags = [["two_digits"]] if fixed != lrc else []
