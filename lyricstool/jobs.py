@@ -11,7 +11,7 @@ import time
 from queue import Empty, Queue
 
 from . import audio
-from .clean import INSTRUMENTAL_TITLE, clean_lrc, is_synced, last_stamp, lyric_state, squash, strip_credits, sung_lines
+from .clean import INSTRUMENTAL_TITLE, clean_lrc, is_synced, last_stamp, lyric_state, squash, strip_credits, sung_lines, two_digit_stamps
 from .i18n import ZH, stored_text, tr
 from .sources import Busy, Lane, Paused, artist_parts, build_sources, make_query
 from .store import text_hash
@@ -25,11 +25,11 @@ ALBUM_SAMPLE = 3  # an album is given up on only when this many of its songs all
 RETRY_PATIENCE = 180
 INSTRUMENTAL_NOTE = "；純音樂："  # in a busy song's lookup row, after the sources that still owe an answer
 TITLE_NOTE = "歌名標示"  # in the lookup row of a song its title calls instrumental, where a source's name goes otherwise
-KIND_NAMES = {"new": "New lyrics", "cleanup": "Credit cleanup"}
+KIND_NAMES = {"new": "New lyrics", "cleanup": "Lyrics cleanup"}
 # Stored as [code] or [code, number] and worded when shown, so a flag reads in the language of the day.
 FLAGS = {"length_diff": "Length differs by {n:.1f} s", "few_lines": "Only {n} lines", "ends_early": "Lyrics end before the middle of the song", "masked": "Some words are masked (*)",
          "title_differs": "Title is not an exact match", "replaces_plain": "Replaces plain lyrics",
-         "said_instrumental": "A source or an earlier lookup says instrumental"}
+         "said_instrumental": "A source or an earlier lookup says instrumental", "two_digits": "Timestamps cut to 2 decimal places"}
 
 
 class Ctx:
@@ -124,12 +124,12 @@ def run_scan(store, cfg, ctx):
         gone = set(known) - set(paths)
         store.drop_tracks(gone)  # review items stay: if a drive dropped out mid-walk, they come back with the files on the next scan
         store.db.execute("delete from items where state='pending' and kind='new' and path in (select path from tracks where state='synced')")
-        if cfg["remove_credits"]:
-            n_clean = suggest_cleanups(store)
+        if cfg["remove_credits"] or cfg["two_digit_stamps"]:
+            n_clean = suggest_cleanups(store, cfg["remove_credits"], cfg["two_digit_stamps"])
         else:
             n_clean = 0
             store.db.execute("delete from items where state='pending' and kind='cleanup'")
-        ctx.log(tr("Scan done. Songs: {total}, updated: {changed}, removed: {gone}, credit cleanups suggested: {clean}", total=len(paths), changed=changed, gone=len(gone), clean=n_clean))
+        ctx.log(tr("Scan done. Songs: {total}, updated: {changed}, removed: {gone}, cleanups suggested: {clean}", total=len(paths), changed=changed, gone=len(gone), clean=n_clean))
     store.commit()
 
 
@@ -144,15 +144,20 @@ def scan_one(store, path, ext, st):
         store.put_track(path, ext, st.st_size, st.st_mtime, {}, "unreadable", f"{e.__class__.__name__}: {e}")
 
 
-def suggest_cleanups(store):
-    """Credit lines inside lyrics that are already embedded. Too few sung lines left means the lyric is mostly credits: left alone."""
+def suggest_cleanups(store, credits, stamps):
+    """Credit lines inside lyrics that are already embedded, and stamps finer than hundredths.
+    Too few sung lines left means the lyric is mostly credits: those stay."""
     n = 0
     for t in store.db.execute("select path,lyrics from tracks where state='synced'").fetchall():
-        lrc, gone = strip_credits(t["lyrics"])
-        if gone and is_synced(lrc) and len(sung_lines(lrc)) >= 3:
-            if store.put_item(t["path"], "cleanup", "現有歌詞", lrc, gone, [], len(sung_lines(lrc)), "", 0, text_hash(t["lyrics"])) == "added":
+        lrc, gone = strip_credits(t["lyrics"]) if credits else (t["lyrics"], [])
+        if gone and not (is_synced(lrc) and len(sung_lines(lrc)) >= 3):
+            lrc, gone = t["lyrics"], []
+        fixed = two_digit_stamps(lrc) if stamps else lrc
+        flags = [["two_digits"]] if fixed != lrc else []
+        if fixed != t["lyrics"]:
+            if store.put_item(t["path"], "cleanup", "現有歌詞", fixed, gone, flags, len(sung_lines(fixed)), "", 0, text_hash(t["lyrics"])) == "added":
                 n += 1
-        elif not gone:
+        else:
             store.drop_pending(t["path"], "cleanup")
     return n
 
@@ -202,7 +207,8 @@ def upgrade_flags(store):
 def action_text(item):
     """What writing this row will do, then anything worth a second look."""
     if item["kind"] != "new":
-        return tr("Remove credits: {n}", n=len(json.loads(item['removed'])))
+        n = len(json.loads(item["removed"]))
+        return tr("; ").join(([tr("Remove credits: {n}", n=n)] if n else []) + [flag_text(f) for f in json.loads(item["flags"])])
     action = tr("Replace plain lyrics" if item["track_state"] == "plain" else "Write new lyrics")
     flags = [flag_text(f) for f in json.loads(item["flags"])]
     return tr("; ").join([action] + [f for f in flags if f != tr(FLAGS["replaces_plain"])])

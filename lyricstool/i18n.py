@@ -155,7 +155,7 @@ ZH = {
     # review
     "All": "全部",
     "New lyrics": "新歌詞",
-    "Credit cleanup": "清理製作名單",
+    "Lyrics cleanup": "整理現有歌詞",
     "Only songs to check": "只顯示需留意的歌曲",
     "{total} in list, {n} ticked": "共 {total} 首，已勾選 {n} 首",
     "Type": "行為類型",
@@ -187,6 +187,7 @@ ZH = {
     "Title is not an exact match": "歌名不完全相同",
     "Replaces plain lyrics": "會取代純文字歌詞",
     "A source or an earlier lookup says instrumental": "有來源或先前紀錄說是純音樂",
+    "Timestamps cut to 2 decimal places": "時間標籤改成 2 位數",
     # backups
     "Refresh": "重新整理",
     "Batch": "批次",
@@ -216,6 +217,8 @@ ZH = {
     "Convert Chinese to Traditional (Taiwan), except lyrics with kana": "轉換為台灣繁體（含假名的歌詞除外）",
     "Remove credits and other lines that are not lyrics": "移除製作名單等非歌詞內容",
     "Composer, copyright, the title and artist at the top, intro cues": "包括作曲、版權、開頭的歌名與歌手、前奏標示",
+    "Write timestamps with 2 decimal places only, like [00:35.18]": "時間標籤只寫 2 位數，例如 [00:35.18]",
+    "Some players show no lyrics at all for [00:35.188]; embedded lyrics like that are listed for review": "有些播放器遇到 [00:35.188] 會整首不顯示；已內嵌的這種歌詞會列入審閱",
     "Skip an album when its first {n} songs are all not found": "專輯前 {n} 首都找不到時，略過整張專輯",
     "Instrumental counts as a miss; one hit in the first {n} keeps the whole album": "純音樂也算找不到；前 {n} 首有任何一首找到，整張都會查；略過的歌記成查無歌詞",
     "Artist aliases": "歌手別名",
@@ -277,8 +280,8 @@ ZH = {
     "Listing files…": "正在列出檔案…",
     "No music files found in {folder}; the drive may not be connected. Existing data was kept.": "{folder} 中找不到任何音樂檔，可能是磁碟未連接。原有資料已保留。",
     "Read {n}/{total}": "已讀取 {n}/{total} 首",
-    "Scan done. Songs: {total}, updated: {changed}, removed: {gone}, credit cleanups suggested: {clean}":
-        "掃描完成：{total} 首，更新 {changed} 首，移除 {gone} 首，建議清理製作名單 {clean} 首",
+    "Scan done. Songs: {total}, updated: {changed}, removed: {gone}, cleanups suggested: {clean}":
+        "掃描完成：{total} 首，更新 {changed} 首，移除 {gone} 首，建議整理現有歌詞 {clean} 首",
     # jobs: lookup
     "Skipped for lack of an artist or title tag ({n}):": "{n} 首缺少歌手或歌名標籤，已略過：",
     "No songs to look up": "沒有需要查詢的歌曲",

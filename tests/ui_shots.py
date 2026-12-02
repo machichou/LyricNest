@@ -167,7 +167,7 @@ with mock.patch("lyricstool.app.dialogs") as box, mock.patch("lyricstool.app.fil
     check("all rows", rows(), 3)
     check("action column says what writing will do", {app.tree.set(i, "Title"): app.tree.set(i, "Action") for i in app.tree.get_children()},
           {"太陽": "寫入新歌詞", "Undecided": "寫入新歌詞；長度差 2.8 秒；歌名不完全相同", "宗教": "刪除 2 行製作名單"})
-    app.v_kind.set("清理製作名單")
+    app.v_kind.set("整理現有歌詞")
     app.fill_review()
     check("filter by kind", rows(), 1)
     app.v_kind.set("全部")
@@ -395,11 +395,11 @@ with mock.patch("lyricstool.app.dialogs") as box, mock.patch("lyricstool.app.fil
 
     # The credits switch: off withdraws the cleanup suggestions, on brings them back, and the list says what they are.
     app.nb.select(app.tab_review)
-    app.v_kind.set("清理製作名單")
+    app.v_kind.set("整理現有歌詞")
     app.fill_review()
     check("cleanup suggested again", rows(), 1)
     first = app.tree.get_children()[0]
-    check("says what it is", (app.tree.set(first, "Type"), app.tree.set(first, "Source")), ("清理製作名單", "現有歌詞"))
+    check("says what it is", (app.tree.set(first, "Type"), app.tree.set(first, "Source")), ("整理現有歌詞", "現有歌詞"))
     shot("6_cleanup")
     app.v_credits.set(False)
     app.save_settings()

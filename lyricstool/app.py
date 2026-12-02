@@ -445,6 +445,9 @@ class App:
         self.v_credits = tk.BooleanVar(value=self.cfg["remove_credits"])
         ttk.Checkbutton(right, text=tr("Remove credits and other lines that are not lyrics"), variable=self.v_credits).pack(anchor="w")
         ttk.Label(right, text=tr("Composer, copyright, the title and artist at the top, intro cues"), style="Muted.TLabel").pack(anchor="w", padx=(self.px(24), 0))
+        self.v_two_digits = tk.BooleanVar(value=self.cfg["two_digit_stamps"])
+        ttk.Checkbutton(right, text=tr("Write timestamps with 2 decimal places only, like [00:35.18]"), variable=self.v_two_digits).pack(anchor="w")
+        ttk.Label(right, text=tr("Some players show no lyrics at all for [00:35.188]; embedded lyrics like that are listed for review"), style="Muted.TLabel").pack(anchor="w", padx=(self.px(24), 0))
         self.v_skip_albums = tk.BooleanVar(value=self.cfg["skip_albums"])
         ttk.Checkbutton(right, text=tr("Skip an album when its first {n} songs are all not found", n=jobs.ALBUM_SAMPLE), variable=self.v_skip_albums).pack(anchor="w")
         ttk.Label(right, text=tr("Instrumental counts as a miss; one hit in the first {n} keeps the whole album", n=jobs.ALBUM_SAMPLE), style="Muted.TLabel").pack(anchor="w", padx=(self.px(24), 0))
@@ -666,6 +669,7 @@ class App:
         new["sources"] = {k: v.get() for k, v in self.v_sources.items()}
         new["to_traditional"] = self.v_tw.get()
         new["remove_credits"] = self.v_credits.get()
+        new["two_digit_stamps"] = self.v_two_digits.get()
         new["skip_albums"] = self.v_skip_albums.get()
         new["aliases"] = aliases
         if not os.path.isdir(new["library"]):
@@ -675,7 +679,7 @@ class App:
             dialogs.showerror(tr("LyricNest"), tr("Set a backup folder."))
             return
         changed = new["library"] != self.cfg["library"] or new["excluded"] != self.cfg["excluded"]
-        rescan = changed or new["remove_credits"] != self.cfg["remove_credits"]  # a scan also adds or withdraws the cleanup suggestions
+        rescan = changed or any(new[k] != self.cfg[k] for k in ("remove_credits", "two_digit_stamps"))  # a scan also adds or withdraws the cleanup suggestions
         self.cfg.clear()
         self.cfg.update(new)
         save_config(self.cfg)

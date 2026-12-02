@@ -24,7 +24,7 @@ from mutagen.id3 import ID3, TALB, TCON
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lyricstool import audio, genres, i18n, jobs
-from lyricstool.clean import clean_lrc, is_credit, strip_credits
+from lyricstool.clean import clean_lrc, is_credit, strip_credits, two_digit_stamps
 from lyricstool.sources import Busy, Hit, Lane, Limiter, NetEase, Paused, OnlineLrclib, PetitLyrics, QQMusic, Retry, build_sources, Sidecar, make_query, matches, names_for, usable
 from lyricstool.store import Store, data_dir, default_config, text_hash
 
@@ -534,7 +534,7 @@ class Files(unittest.TestCase):
         self.assertEqual(audio.restore_file(self.backup.folder, audio.read_index(self.backup.folder)[path]), "音訊與備份時不同")
 
     def config(self, **kw):
-        return {"library": self.lib, "backup_root": os.path.join(self.d, "bak"), "excluded": ["tea"], "aliases": {"歌手": ["歌手", "Singer"]}, "to_traditional": True, "remove_credits": True, "backup_enabled": True, "skip_albums": False, "sources": {}, **kw}
+        return {"library": self.lib, "backup_root": os.path.join(self.d, "bak"), "excluded": ["tea"], "aliases": {"歌手": ["歌手", "Singer"]}, "to_traditional": True, "remove_credits": True, "two_digit_stamps": True, "backup_enabled": True, "skip_albums": False, "sources": {}, **kw}
 
     def test_whole_flow(self):
         os.makedirs(os.path.join(self.lib, "tea"))
@@ -1049,7 +1049,7 @@ class Files(unittest.TestCase):
         it = store.pending_items()[0]
         self.assertEqual(it["kind"], "cleanup")
         store.set_item_state(it["id"], "dismissed")
-        jobs.suggest_cleanups(store)
+        jobs.suggest_cleanups(store, True, True)
         self.assertEqual(store.pending_items(), [])
         store.db.execute("update items set state='pending' where id=?", (it["id"],))
         self.assertEqual(jobs.run_write(store, cfg, ctx)["ok"], 1)
@@ -1077,6 +1077,28 @@ class Files(unittest.TestCase):
         item = store.pending_items()[0]
         self.assertIn("作曲 : 甲", item["lrc"])
         self.assertEqual(json.loads(item["removed"]), [])
+
+    def test_two_digit_stamps_change_only_the_stamps_that_open_a_line(self):
+        raw = "[ti:歌名]\r\n[00:35.188]第一行 [01:02.345] 不是時間\r\n[0:36][00:40.1]第二行\r\n[offset:0]\r\n[00:41.50]第三行"
+        self.assertEqual(two_digit_stamps(raw), "[ti:歌名]\r\n[00:35.18]第一行 [01:02.345] 不是時間\r\n[00:36.00][00:40.10]第二行\r\n[offset:0]\r\n[00:41.50]第三行")
+
+    def test_three_digit_stamps_are_suggested_for_review_when_the_option_is_on(self):
+        store, ctx = Store(os.path.join(self.d, "s.sqlite")), jobs.Ctx()
+        path = os.path.join(self.lib, "a.flac")
+        three = LRC.replace(".50]", ".505]")
+        audio.write_lyrics(path, "[00:01.000]作曲 : 某人\n" + three, self.backup)
+        jobs.run_scan(store, self.config(two_digit_stamps=False), ctx)
+        self.assertEqual(store.pending_items()[0]["lrc"], three, "off: only the credit goes, the stamps stay")
+        jobs.run_scan(store, self.config(remove_credits=False), ctx)
+        it = store.pending_items()[0]
+        self.assertEqual((it["lrc"], jobs.action_text(it)), ("[00:01.00]作曲 : 某人\n" + LRC, "時間標籤改成 2 位數"))
+        jobs.run_scan(store, self.config(), ctx)
+        it = store.pending_items()[0]
+        self.assertEqual((it["lrc"], jobs.action_text(it)), (LRC, "刪除 1 行製作名單；時間標籤改成 2 位數"))
+        self.assertEqual(jobs.run_write(store, self.config(), ctx)["ok"], 1)
+        self.assertEqual(audio.read_info(path)["lyrics"], LRC)
+        jobs.run_scan(store, self.config(), ctx)
+        self.assertEqual(store.pending_items(), [])
 
     def test_genres_write_then_restore_every_format(self):
         for name in os.listdir(self.lib):

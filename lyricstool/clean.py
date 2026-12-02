@@ -13,6 +13,7 @@ STAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 STAMPED = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$")
 OFFSET = re.compile(r"\[offset:\s*([+-]?\d+)\s*\]", re.I)
 SYNCED_LINE = re.compile(r"^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", re.M)
+LEAD_STAMPS = re.compile(r"^[ \t]*(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\][ \t]*)+", re.M)
 MIN_LINES = 3
 
 # Sources put credits on timed lines; left in, they play as lyrics and make instrumentals look sung.
@@ -69,6 +70,15 @@ def lyric_state(lyrics):
     return "synced" if is_synced(lyrics) else "plain" if (lyrics or "").strip() else "none"
 
 
+def _stamp(mm, ss, ff):
+    return f"[{int(mm):02d}:{ss}.{(ff + '00')[:2]}]"
+
+
+def two_digit_stamps(lyrics):
+    """Every stamp in hundredths, the one precision all players read; the rest of the text stays exactly as it was."""
+    return LEAD_STAMPS.sub(lambda m: STAMP.sub(lambda s: _stamp(*s.groups("")), m[0]), lyrics or "")
+
+
 def _parse(lrc):
     """(seconds, stamp, text) per stamp, in file order, one stamp per entry."""
     out = []
@@ -77,7 +87,7 @@ def _parse(lrc):
         if m:
             for mm, ss, ff in STAMP.findall(m[1]):
                 seconds = int(mm) * 60 + int(ss) + (int(ff) / 10 ** len(ff) if ff else 0)
-                out.append((seconds, f"[{int(mm):02d}:{ss}.{(ff + '00')[:2]}]", m[2].rstrip()))
+                out.append((seconds, _stamp(mm, ss, ff), m[2].rstrip()))
     return out
 
 
