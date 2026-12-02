@@ -24,8 +24,8 @@ from mutagen.id3 import ID3, TALB, TCON
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lyricstool import audio, genres, i18n, jobs
-from lyricstool.clean import clean_lrc, is_credit, strip_credits, two_digit_stamps
-from lyricstool.sources import Busy, Hit, Lane, Limiter, NetEase, Paused, OnlineLrclib, PetitLyrics, QQMusic, Retry, build_sources, Sidecar, make_query, matches, names_for, usable
+from lyricstool.clean import clean_lrc, clean_plain, is_credit, strip_credits, two_digit_stamps
+from lyricstool.sources import Busy, Genius, Hit, Lane, Limiter, NetEase, Paused, OnlineLrclib, PetitLyrics, QQMusic, Retry, build_sources, Sidecar, make_query, matches, names_for, usable
 from lyricstool.store import Store, data_dir, default_config, text_hash
 
 i18n.use("zh-TW")  # the texts expected below are the Chinese ones
@@ -161,6 +161,10 @@ class Clean(unittest.TestCase):
         self.assertEqual((c.removed, c.sung), (["壞�字"], 3))
         self.assertEqual(clean_lrc(raw, "距離", ["陳綺貞"]).sung, 3)
 
+    def test_plain_lyrics_lose_section_labels_and_credits_and_keep_one_blank_line_between_verses(self):
+        c = clean_plain("[Verse 1]\n作詞 : 某人\n后来\n头发\n\n\n[Chorus: 某人]\n第三句\n")
+        self.assertEqual((c.lrc, c.removed, c.sung, c.converted), ("後來\n頭髮\n\n第三句", ["作詞 : 某人"], 3, True))
+
     def test_order_multistamp_and_tw(self):
         c = clean_lrc("[00:05.00]后来\n[00:01.00][00:03.50]头发\n[00:07.123]软件", "x")
         self.assertEqual(c.lrc, "[00:01.00]頭髮\n[00:03.50]頭髮\n[00:05.00]後來\n[00:07.12]軟件")
@@ -254,6 +258,32 @@ class Matching(unittest.TestCase):
             hit = src.find(self.q)
         self.assertEqual((hit.lrc, src.lim.fails), (LRC, 0))
         self.assertLess(time.monotonic() - started, 1, "no waiting before trying search")
+
+    def test_lrclib_plain_lyrics_only_when_no_match_has_synced_ones(self):
+        exact = {"artistName": "小野リサ", "trackName": "Tea For Two", "duration": 200, "syncedLyrics": None, "plainLyrics": "a\nb\nc", "instrumental": False}
+        src = OnlineLrclib(jobs.Ctx())
+        src.lim.delay = 0
+        for found, want in (([{**exact, "syncedLyrics": LRC}], LRC), ([exact], "a\nb\nc")):
+            with mock.patch("lyricstool.sources._get_json", side_effect=lambda url, **h: exact if "/api/get?" in url else found):
+                self.assertEqual(src.find(self.q).lrc, want)
+
+    def test_genius_takes_the_closest_title_and_reads_only_the_lyrics(self):
+        def search(url, **headers):
+            title = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["q"][0]
+            hits = [{"title": t, "artist_names": "Alex G", "url": t, **extra} for t, extra in
+                    (("You Are Great", {}), ("You (English Translation)", {}), ("You", {"instrumental": True}), ("Paint", {}), ("Paint (Alternate Version)", {}))]
+            return {"response": {"sections": [{"hits": [{"result": r} for r in hits if title.split()[-1].lower() in r["title"].lower()]}]}}
+
+        page = ('<div data-lyrics-container="true"><div data-exclude-from-selection="true">3 Contributors Paint Lyrics</div>[Verse 1]<br/>I never wanna<br>'
+                '<a href="x"><span>do it again</span></a></div><div>You might also like</div><div data-lyrics-container="true">Danger<br/>Danger</div>')
+        src = Genius(jobs.Ctx())
+        src.lim.delay = 0
+        with mock.patch("lyricstool.sources._get_json", side_effect=search), mock.patch("lyricstool.sources._get_text", return_value=page) as get_page:
+            self.assertIsNone(src.find(make_query("Alex G", "You", "", 120, "", {})), "a longer title, a translation and an instrumental are not this song")
+            get_page.assert_not_called()
+            hit = src.find(make_query("Alex G", "Paint (Alternate Version)", "", 150, "", {}))
+        self.assertEqual((get_page.call_args[0][0], hit.matched_title, hit.matched_length), ("Paint (Alternate Version)", "Paint (Alternate Version)", 0.0))
+        self.assertEqual(hit.lrc, "[Verse 1]\nI never wanna\ndo it again\nDanger\nDanger")
 
     def test_countdown_reaches_one_then_says_it_is_retrying(self):
         seen = []
@@ -686,6 +716,36 @@ class Files(unittest.TestCase):
         self.assertEqual(jobs.lookup_one([says_none, Fake(Hit("乙", LRC, matched_title="歌名", matched_length=2.0))], self.track(store, "a.flac"), cfg, store, ctx), "found")
         self.assertTrue(store.pending_items()[0]["source"].startswith("乙"))
         self.assertEqual(jobs.lookup_one([says_none, Fake(None)], self.track(store, "b.mp3"), cfg, store, ctx), "instrumental")
+
+    def test_plain_lyrics_only_for_a_song_no_source_has_synced_lyrics_for(self):
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        audio.write_lyrics(os.path.join(self.lib, "c.mp3"), "舊的\n純文字\n歌詞", self.backup)
+        jobs.run_scan(store, cfg, ctx)
+        words = "[Verse 1]\n作詞 : 某人\n第一句\n第二句\n\n[Chorus]\n第三句"
+        plain = lambda label: Fake(Hit(label, words, matched_artist="歌手", matched_title="歌名"))
+        synced = Fake(Hit("乙", LRC, matched_title="歌名", matched_length=2.0))
+        self.assertEqual(jobs.lookup_one([plain("甲"), synced], self.track(store, "a.flac"), cfg, store, ctx), "found", "synced lyrics win, whoever answers first")
+        self.assertTrue(store.pending_items()[0]["source"].startswith("乙"))
+
+        self.assertEqual(jobs.lookup_one([Fake(None), plain("甲"), plain("丙")], self.track(store, "b.mp3"), cfg, store, ctx), "plain")
+        it = [i for i in store.pending_items() if i["path"].endswith("b.mp3")][0]
+        self.assertEqual((it["source"], it["lrc"], json.loads(it["removed"])), ("甲", "第一句\n第二句\n\n第三句", ["作詞 : 某人"]), "the earlier source in the list")
+        self.assertEqual(jobs.action_text(it), "寫入新歌詞；純文字歌詞，沒有時間軸（會顯示但不會捲動）；沒有比對長度（來源沒有提供）；僅 3 行")
+        self.assertEqual(store.db.execute("select status from lookups where path=?", (it["path"],)).fetchone()[0], "notfound", "asked again later for synced lyrics")
+        store.set_item_state(it["id"], "dismissed")
+        self.assertEqual(jobs.lookup_one([plain("甲")], self.track(store, "b.mp3"), cfg, store, ctx), "notfound", "removed from the list stays removed")
+
+        self.assertEqual(jobs.lookup_one([plain("甲")], self.track(store, "c.mp3"), cfg, store, ctx), "notfound", "plain lyrics do not replace plain lyrics")
+        self.assertEqual([i["path"] for i in store.pending_items()], [os.path.join(self.lib, "a.flac")])
+
+    def test_written_plain_lyrics_are_read_back_as_plain(self):
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        jobs.run_scan(store, cfg, ctx)
+        path = os.path.join(self.lib, "b.mp3")
+        jobs.lookup_one([Fake(Hit("甲", "第一句\n第二句\n第三句", matched_title="歌名"))], self.track(store, "b.mp3"), cfg, store, ctx)
+        self.assertEqual(jobs.run_write(store, cfg, ctx)["ok"], 1)
+        self.assertEqual(audio.read_info(path)["lyrics"], "第一句\n第二句\n第三句")
+        self.assertEqual(store.track(path)["state"], "plain")
 
     def test_a_busy_source_is_asked_again_even_after_another_says_instrumental(self):
         class Refuses:

@@ -2,7 +2,7 @@
 
 # LyricNest
 
-**整個音樂庫的同步歌詞，7 個免費來源同時查。**
+**整個音樂庫的同步歌詞，8 個免費來源同時查。**
 
 [English](README.md) &nbsp;·&nbsp; **繁體中文**
 
@@ -13,6 +13,7 @@
 ![QQ 音樂](https://img.shields.io/badge/-QQ%20%E9%9F%B3%E6%A8%82-31c27c?style=for-the-badge)
 ![酷狗](https://img.shields.io/badge/-%E9%85%B7%E7%8B%97-2ca2f9?style=for-the-badge)
 ![PetitLyrics](https://img.shields.io/badge/-PetitLyrics-e4007f?style=for-the-badge)
+![Genius](https://img.shields.io/badge/-Genius-ffff64?style=for-the-badge&labelColor=000)
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078D4?logo=windows&logoColor=white)
 ![Formats](https://img.shields.io/badge/%E5%AF%AB%E5%85%A5-FLAC%20%C2%B7%20MP3-38d591)
@@ -33,9 +34,9 @@
 <tr>
 <td width="50%" valign="top">
 
-### 🔎 7 個來源同時查
+### 🔎 8 個來源同時查
 
-哪個先找到就用哪個，來源忙碌會自動重查。
+哪個先找到就用哪個，來源忙碌會自動重查。所有來源都沒有同步歌詞的歌，會改用純文字歌詞（LRCLIB、Genius），顯示時不會捲動。
 
 <img src="docs/screenshots/zh-TW/lookup.png" alt="查詢歌詞" width="100%">
 
@@ -88,7 +89,7 @@
 ```mermaid
 flowchart LR
     lib[("音樂資料夾<br>FLAC · MP3")] -->|掃描| over["總覽<br>哪些有歌詞、哪些沒有"]
-    over --> ask{{"所有來源同時查<br>.lrc 外掛檔 · LRCGET · LRCLIB<br>網易雲 · QQ 音樂 · 酷狗 · PetitLyrics"}}
+    over --> ask{{"所有來源同時查<br>.lrc 外掛檔 · LRCGET · LRCLIB<br>網易雲 · QQ 音樂 · 酷狗 · PetitLyrics · Genius"}}
     ask -->|第一個符合的結果| clean["整理<br>刪除製作名單 · 簡體轉繁體"]
     clean --> review["審閱清單<br>可疑的地方會標出來"]
     review -->|你勾選並確認| write["備份、寫入、驗證"]

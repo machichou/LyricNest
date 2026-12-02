@@ -14,6 +14,7 @@ STAMPED = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$")
 OFFSET = re.compile(r"\[offset:\s*([+-]?\d+)\s*\]", re.I)
 SYNCED_LINE = re.compile(r"^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", re.M)
 LEAD_STAMPS = re.compile(r"^[ \t]*(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\][ \t]*)+", re.M)
+SECTION = re.compile(r"^\[[^\]]*\]$")
 MIN_LINES = 3
 
 # Sources put credits on timed lines; left in, they play as lyrics and make instrumentals look sung.
@@ -95,9 +96,14 @@ def sung_lines(lrc):
     return [t for _, _, t in _parse(lrc) if t.strip()]
 
 
+def lyric_lines(lyrics):
+    """Sung lines of synced lyrics; of plain ones, every line with words."""
+    return sung_lines(lyrics) if is_synced(lyrics) else [x for x in (lyrics or "").splitlines() if x.strip()]
+
+
 def same_words(a, b):
     """The same lyrics again, from another source or cleaned by other rules: the timing, script and a few lines differ, the words do not."""
-    old, new = {fold(t) for t in sung_lines(a)}, [fold(t) for t in sung_lines(b)]
+    old, new = {fold(t) for t in lyric_lines(a)}, [fold(t) for t in lyric_lines(b)]
     return bool(new) and sum(t in old for t in new) >= 0.8 * len(new)
 
 
@@ -161,6 +167,32 @@ def clean_lrc(raw, title="", names=(), convert=True, strip=True):
         out = S2TW.convert(lrc)
         converted, lrc = out != lrc, out
     return Cleaned(lrc, removed, sung_seen, converted)
+
+
+def clean_plain(raw, convert=True, strip=True):
+    """Plain lyrics as clean_lrc does timed ones; section labels such as [Verse 1] go too, unlisted, as they are layout, not words.
+    Verses stay apart by one blank line."""
+    kept, removed, sung = [], [], 0
+    for line in KANGXI.sub(lambda m: unicodedata.normalize("NFKC", m[0]), raw or "").splitlines():
+        body = line.strip()
+        if SECTION.match(body):
+            continue
+        if not body:
+            if kept and kept[-1]:
+                kept.append("")
+            continue
+        not_sung = is_credit(body) or CUE.match(body)
+        if "�" in body or (not_sung and strip):
+            removed.append(body)
+            continue
+        sung += not not_sung
+        kept.append(body)
+    text = "\n".join(kept).strip()
+    converted = False
+    if convert and not KANA.search(text):
+        out = S2TW.convert(text)
+        converted, text = out != text, out
+    return Cleaned(text, removed, sung, converted)
 
 
 def strip_credits(lyrics):

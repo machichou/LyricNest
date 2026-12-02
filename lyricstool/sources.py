@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 import yaml
 from opencc import OpenCC
@@ -204,16 +205,24 @@ class Limiter:
         raise Busy(self.label)
 
 
-def _get_json(url, timeout=30, **headers):
+def _get_text(url, timeout=30, **headers):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
+            return r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
         raise Retry() from e
-    except (OSError, json.JSONDecodeError) as e:
+    except OSError as e:
+        raise Retry() from e
+
+
+def _get_json(url, timeout=30, **headers):
+    text = _get_text(url, timeout, **headers)
+    try:
+        return None if text is None else json.loads(text)
+    except json.JSONDecodeError as e:
         raise Retry() from e
 
 
@@ -331,11 +340,17 @@ class OnlineLrclib:
             return Hit(self.label, instrumental=True, matched_artist=d.get("artistName", ""), matched_title=d.get("trackName", ""), matched_length=d.get("duration") or 0)
         if d and usable(d.get("syncedLyrics"), q.length):
             return Hit(self.label, d["syncedLyrics"], matched_artist=d.get("artistName", ""), matched_title=d.get("trackName", ""), matched_length=d.get("duration") or 0)
+        # plain lyrics only once every match is known to have no synced ones
+        plain = Hit(self.label, d["plainLyrics"], matched_artist=d.get("artistName", ""), matched_title=d.get("trackName", ""), matched_length=d.get("duration") or 0) if d and d.get("plainLyrics") else None
         for n in dict.fromkeys([q.artist, name]):
             for x in self._get("search", {"artist_name": n, "track_name": q.search_title}) or []:
-                if not x.get("instrumental") and matches(q, x.get("artistName", ""), x.get("trackName", ""), x.get("duration")) and usable(x.get("syncedLyrics"), q.length):
+                if x.get("instrumental") or not matches(q, x.get("artistName", ""), x.get("trackName", ""), x.get("duration")):
+                    continue
+                if usable(x.get("syncedLyrics"), q.length):
                     return Hit(self.label, x["syncedLyrics"], matched_artist=x["artistName"], matched_title=x["trackName"], matched_length=x["duration"])
-        return None
+                if not plain and x.get("plainLyrics"):
+                    plain = Hit(self.label, x["plainLyrics"], matched_artist=x["artistName"], matched_title=x["trackName"], matched_length=x["duration"])
+        return plain
 
 
 class NetEase:
@@ -515,6 +530,74 @@ class PetitLyrics:
                     return Hit(self.label, lrc, matched_artist=who, matched_title=s.findtext("title"), matched_length=round(dur, 1))
         return None
 
+
+class _LyricsPage(HTMLParser):
+    """The words in a Genius page's lyrics blocks, a <br> as a line break, without the parts Genius marks as not lyrics (the header)."""
+
+    def __init__(self):
+        super().__init__()
+        self.depth, self.skip, self.out = 0, 0, []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if not self.depth:
+            if tag == "div" and a.get("data-lyrics-container") == "true":
+                self.depth = 1
+                self.out.append("\n")
+            return
+        if tag == "br":
+            self.out.append("\n")
+        elif tag == "div":
+            self.depth += 1
+            if a.get("data-exclude-from-selection") == "true" and not self.skip:
+                self.skip = self.depth
+
+    def handle_endtag(self, tag):
+        if self.depth and tag == "div":
+            if self.skip == self.depth:
+                self.skip = 0
+            self.depth -= 1
+
+    def handle_data(self, data):
+        if self.depth and not self.skip:
+            self.out.append(data)
+
+
+class Genius:
+    """Plain lyrics only, read off the song's web page, as Genius has no lyrics API. Its search gives no length,
+    so the title has to agree nearly whole: "You" must not take "You Are Great"."""
+    label = "Genius"
+    NOT_ORIGINAL = re.compile(r"translation|romaniz|traducci|tradução|übersetzung", re.I)
+
+    def __init__(self, ctx):
+        self.lim = Limiter("Genius", 1.0, [3], ctx)
+
+    def _same_title(self, q, title):
+        base = NOISE.sub("", title).strip() or title
+        forms = [base, *re.split(r"\s*[(（)）]\s*", base)]  # the bracket often holds the title in another script: "古いノート (Old Notebook)"
+        return set(LANGUAGES.findall(fold(title))) == set(LANGUAGES.findall(fold(q.title))) and \
+            any(fold(f) and fuzz.ratio(fold(f), fold(t)) >= 90 for f in forms for t in q.titles)
+
+    def _best(self, q, title):
+        url = "https://genius.com/api/search/song?" + urllib.parse.urlencode({"q": f"{q.names[0] if q.names else q.artist} {title}", "per_page": 5})
+        d = self.lim.call(lambda: _get_json(url, timeout=15, **{"User-Agent": UA})) or {}
+        hits = [h.get("result") or {} for s in (d.get("response") or {}).get("sections") or [] for h in s.get("hits") or []]
+        ok = [r for r in hits if not r.get("instrumental") and not self.NOT_ORIGINAL.search(r.get("title", ""))
+              and same_artist(q, r.get("artist_names", "")) and self._same_title(q, r.get("title", ""))]
+        return max(ok, key=lambda r: fuzz.ratio(fold(r["title"]), fold(q.title)), default=None)  # "Paint (Alternate Version)" over "Paint"
+
+    def find(self, q):
+        # the version as tagged first, as Genius often has a page of its own for a demo or alternate take; then the plain title
+        for title in dict.fromkeys([TRACK_NO.sub("", q.title), q.search_title]):
+            r = self._best(q, title)
+            if r:
+                page = _LyricsPage()
+                page.feed(self.lim.call(lambda: _get_text(r["url"], timeout=15, **{"User-Agent": UA})) or "")
+                text = "".join(page.out).strip()
+                return Hit(self.label, text, matched_artist=r["artist_names"], matched_title=r["title"]) if text else None
+        return None
+
+
 def build_sources(cfg, ctx):
     """Cheapest first, so online services are only asked about what nothing local knows; among those, NetEase first, as it found most."""
     out = []
@@ -543,4 +626,6 @@ def build_sources(cfg, ctx):
         out.append(Kugou(ctx))
     if on.get("petitlyrics"):
         out.append(PetitLyrics(ctx))
+    if on.get("genius"):
+        out.append(Genius(ctx))
     return out

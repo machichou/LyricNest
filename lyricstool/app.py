@@ -287,6 +287,7 @@ class App:
         wrap.pack(fill="both", expand=True)
         self.log_box = tk.Text(wrap, wrap="word", state="disabled", padx=10, pady=8, font=(FONT, 10), **theme.TEXT)
         self.log_box.tag_configure("found", foreground=STATE_COLORS["synced"])
+        self.log_box.tag_configure("plain", foreground=STATE_COLORS["plain"])
         self.log_box.tag_configure("notfound", foreground=DANGER)
         self.fill_with_scrollbar(self.log_box)
 
@@ -437,9 +438,10 @@ class App:
         row = ttk.Frame(right)
         row.pack(anchor="w")
         self.v_sources = {}
-        for i, (key, name) in enumerate((("sidecar", ".lrc 外掛檔"), ("lrcget", "LRCGET"), ("lrclib", "LRCLIB"), ("netease", "網易雲"), ("qq", "QQ 音樂"), ("kugou", "酷狗"), ("petitlyrics", "PetitLyrics"))):
+        for i, (key, name) in enumerate((("sidecar", ".lrc 外掛檔"), ("lrcget", "LRCGET"), ("lrclib", "LRCLIB"), ("netease", "網易雲"), ("qq", "QQ 音樂"), ("kugou", "酷狗"), ("petitlyrics", "PetitLyrics"), ("genius", "Genius"))):
             self.v_sources[key] = tk.BooleanVar(value=self.cfg["sources"].get(key, True))
             ttk.Checkbutton(row, text=stored_text(name), variable=self.v_sources[key]).grid(row=i // 3, column=i % 3, sticky="w", padx=(0, self.px(22)))
+        ttk.Label(right, text=tr("Plain lyrics (Genius has no other kind) are taken only for songs no source has synced lyrics for"), style="Muted.TLabel").pack(anchor="w")
         ttk.Label(right, text=tr("Lyrics processing"), style="Title.TLabel").pack(anchor="w", pady=(self.px(14), self.px(3)))
         self.v_tw = tk.BooleanVar(value=self.cfg["to_traditional"])
         ttk.Checkbutton(right, text=tr("Convert Chinese to Traditional (Taiwan), except lyrics with kana"), variable=self.v_tw).pack(anchor="w")

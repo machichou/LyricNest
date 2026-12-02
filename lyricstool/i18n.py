@@ -191,6 +191,10 @@ ZH = {
     "Replaces plain lyrics": "會取代純文字歌詞",
     "A source or an earlier lookup says instrumental": "有來源或先前紀錄說是純音樂",
     "Timestamps cut to 2 decimal places, the only kind some players read": "時間標籤改成 2 位數（有些播放器只讀得到 2 位數）",
+    "Plain lyrics, no timing: they show but do not scroll": "純文字歌詞，沒有時間軸（會顯示但不會捲動）",
+    "Length not compared: the source gives none": "沒有比對長度（來源沒有提供）",
+    "Found plain lyrics only": "只找到純文字歌詞",
+    "Plain lyrics (Genius has no other kind) are taken only for songs no source has synced lyrics for": "所有來源都沒有同步歌詞時，才採用純文字歌詞（Genius 只有純文字）",
     # backups
     "Refresh": "重新整理",
     "Batch": "批次",

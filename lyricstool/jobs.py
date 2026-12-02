@@ -11,7 +11,7 @@ import time
 from queue import Empty, Queue
 
 from . import audio
-from .clean import INSTRUMENTAL_TITLE, clean_lrc, is_synced, last_stamp, lyric_state, squash, strip_credits, sung_lines, two_digit_stamps
+from .clean import INSTRUMENTAL_TITLE, clean_lrc, clean_plain, is_synced, last_stamp, lyric_lines, lyric_state, squash, strip_credits, two_digit_stamps
 from .i18n import ZH, stored_text, tr
 from .sources import Busy, Lane, Paused, artist_parts, build_sources, make_query
 from .store import text_hash
@@ -29,7 +29,8 @@ KIND_NAMES = {"new": "New lyrics", "cleanup": "Lyrics cleanup"}
 # Stored as [code] or [code, number] and worded when shown, so a flag reads in the language of the day.
 FLAGS = {"length_diff": "Length differs by {n:.1f} s", "few_lines": "Only {n} lines", "ends_early": "Lyrics end before the middle of the song", "masked": "Some words are masked (*)",
          "title_differs": "Title is not an exact match", "replaces_plain": "Replaces plain lyrics",
-         "said_instrumental": "A source or an earlier lookup says instrumental", "two_digits": "Timestamps cut to 2 decimal places, the only kind some players read"}
+         "said_instrumental": "A source or an earlier lookup says instrumental", "two_digits": "Timestamps cut to 2 decimal places, the only kind some players read",
+         "plain_text": "Plain lyrics, no timing: they show but do not scroll", "no_length": "Length not compared: the source gives none"}
 
 
 class Ctx:
@@ -162,21 +163,20 @@ def suggest_cleanups(store, credits, stamps):
     return n
 
 
-def lyric_lines(lyrics):
-    """Sung lines of synced lyrics; of plain ones, every line with words."""
-    return sung_lines(lyrics) if is_synced(lyrics) else [x for x in lyrics.splitlines() if x.strip()]
-
-
 def flags_for(track, hit, cleaned):
     """Reasons a person should look twice; nothing here blocks the track."""
-    flags = []
-    if hit.matched_length and abs(hit.matched_length - track["length"]) > 1.5:
+    flags, synced = [], is_synced(cleaned.lrc)
+    if not synced:
+        flags.append(["plain_text"])
+    if not hit.matched_length:
+        flags.append(["no_length"])
+    elif abs(hit.matched_length - track["length"]) > 1.5:
         flags.append(["length_diff", round(abs(hit.matched_length - track["length"]), 1)])
     if cleaned.sung < 8:
         flags.append(["few_lines", cleaned.sung])
-    if track["length"] and last_stamp(cleaned.lrc) < track["length"] / 2:
+    if synced and track["length"] and last_stamp(cleaned.lrc) < track["length"] / 2:
         flags.append(["ends_early"])
-    if any("*" in line for line in sung_lines(cleaned.lrc)):
+    if any("*" in line for line in lyric_lines(cleaned.lrc)):
         flags.append(["masked"])
     if squash(hit.matched_title) != squash(track["title"]):
         flags.append(["title_differs"])
@@ -220,7 +220,8 @@ def action_text(item):
 
 
 def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
-    """Ask every source at once; the first usable answer wins and becomes an item to review, and the others skip what is left of the song.
+    """Ask every source at once; the first usable synced answer wins and becomes an item to review, and the others skip what is left of the song.
+    Plain lyrics are only a fallback, for a song with none at all, taken once every source has answered without synced ones.
     `failed` maps each source that could not answer to why. `lanes` keep each source to one song at a time across calls."""
     if INSTRUMENTAL_TITLE.search(track["title"] or ""):
         store.save_lookup(track["path"], "instrumental", TITLE_NOTE)
@@ -235,7 +236,16 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
     prev = store.db.execute("select status,source from lookups where path=?", (track["path"],)).fetchone()
     # asked again because a source was busy: an earlier "instrumental" from the others still stands if this one finds nothing either
     waiting, instrumental = list(sources), read_busy_note(prev["source"])[1] if prev and prev["status"] == "busy" else ""
+    plain = {}  # by source
     deadline = time.monotonic() + SONG_SECONDS
+
+    def suggest(hit, cleaned):
+        flags = flags_for(track, hit, cleaned)
+        if instrumental or (prev and prev["status"] == "instrumental"):
+            flags.append(["said_instrumental"])  # then a found song is often another song of the same name, or the sung version
+        return store.put_item(track["path"], "new", hit.source + ("（已轉繁體）" if cleaned.converted else ""), cleaned.lrc, cleaned.removed, flags,
+                              cleaned.sung, f"{hit.matched_artist} - {hit.matched_title}", hit.matched_length, text_hash(track["lyrics"]))
+
     try:
         while waiting:
             if ctx.cancelled():
@@ -258,16 +268,16 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
             if hit.instrumental:  # one source's word is not final: sources disagree often enough that the others still get asked
                 instrumental = instrumental or hit.source
                 continue
+            if not is_synced(hit.lrc):
+                if track["state"] == "none":
+                    cleaned = clean_plain(hit.lrc, cfg["to_traditional"], cfg["remove_credits"])
+                    if cleaned.sung >= 3:
+                        plain[s] = (hit, cleaned)
+                continue
             cleaned = clean_lrc(hit.lrc, track["title"], q.names, cfg["to_traditional"], cfg["remove_credits"])
             if cleaned.sung < 3:
                 continue
-            source = hit.source + ("（已轉繁體）" if cleaned.converted else "")
-            flags = flags_for(track, hit, cleaned)
-            if instrumental or (prev and prev["status"] == "instrumental"):
-                flags.append(["said_instrumental"])  # then a found song is often another song of the same name, or the sung version
-            result = store.put_item(track["path"], "new", source, cleaned.lrc, cleaned.removed, flags, cleaned.sung,
-                                    f"{hit.matched_artist} - {hit.matched_title}", hit.matched_length, text_hash(track["lyrics"]))
-            status = "dismissed" if result == "dismissed" else "found"
+            status = "dismissed" if suggest(hit, cleaned) == "dismissed" else "found"
             store.save_lookup(track["path"], status, hit.source)
             return status
     finally:
@@ -275,10 +285,12 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
         if own:
             for lane in lanes.values():
                 lane.close()
+    # still "not found" with plain lyrics in hand: the lookup is after synced ones, and songs not found are the ones asked again later
+    took_plain = bool(plain) and suggest(*plain[min(plain, key=sources.index)]) != "dismissed"
     status = "busy" if failed else "instrumental" if instrumental else "notfound"
     note = "、".join(s.label for s in failed) + (INSTRUMENTAL_NOTE + instrumental if instrumental else "") if failed else instrumental
     store.save_lookup(track["path"], status, note)
-    return status
+    return "plain" if took_plain and status == "notfound" else status
 
 
 def read_busy_note(note):
@@ -389,7 +401,7 @@ def run_lookup(store, cfg, ctx, statuses=("never", "busy"), text=""):
     return counts
 
 
-LABELS = {"found": "Found", "notfound": "No lyrics found", "instrumental": "Instrumental", "busy": "To ask again", "skipped": "Album skipped", "dismissed": "Same as lyrics removed before"}
+LABELS = {"found": "Found", "plain": "Found plain lyrics only", "notfound": "No lyrics found", "instrumental": "Instrumental", "busy": "To ask again", "skipped": "Album skipped", "dismissed": "Same as lyrics removed before"}
 
 
 def summary(counts):
