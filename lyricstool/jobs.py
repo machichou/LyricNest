@@ -168,10 +168,10 @@ def flags_for(track, hit, cleaned):
     flags, synced = [], is_synced(cleaned.lrc)
     if not synced:
         flags.append(["plain_text"])
-    if not hit.matched_length:
-        flags.append(["no_length"])
-    elif abs(hit.matched_length - track["length"]) > 1.5:
+    if hit.matched_length and abs(hit.matched_length - track["length"]) > 1.5:
         flags.append(["length_diff", round(abs(hit.matched_length - track["length"]), 1)])
+    if not synced and not hit.matched_length:  # synced lyrics are matched by length even where a source leaves it out of its answer
+        flags.append(["no_length"])
     if cleaned.sung < 8:
         flags.append(["few_lines", cleaned.sung])
     if synced and track["length"] and last_stamp(cleaned.lrc) < track["length"] / 2:
@@ -226,6 +226,7 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
     if INSTRUMENTAL_TITLE.search(track["title"] or ""):
         store.save_lookup(track["path"], "instrumental", TITLE_NOTE)
         return "instrumental"
+    sources = [s for s in sources if track["state"] == "none" or not getattr(s, "PLAIN_ONLY", False)]  # it has nothing for a song with plain lyrics
     q = make_query(track["artist"] or track["album_artist"], track["title"], track["album"], track["length"], track["path"], cfg["aliases"])
     failed = {} if failed is None else failed
     own = lanes is None
@@ -287,7 +288,8 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
                 lane.close()
     # still "not found" with plain lyrics in hand: the lookup is after synced ones, and songs not found are the ones asked again later
     took_plain = bool(plain) and suggest(*plain[min(plain, key=sources.index)]) != "dismissed"
-    status = "busy" if failed else "instrumental" if instrumental else "notfound"
+    # lyrics in hand outweigh a source's "instrumental"; the review shows that one said so
+    status = "busy" if failed else "instrumental" if instrumental and not took_plain else "notfound"
     note = "、".join(s.label for s in failed) + (INSTRUMENTAL_NOTE + instrumental if instrumental else "") if failed else instrumental
     store.save_lookup(track["path"], status, note)
     return "plain" if took_plain and status == "notfound" else status

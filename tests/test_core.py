@@ -274,8 +274,9 @@ class Matching(unittest.TestCase):
                     (("You Are Great", {}), ("You (English Translation)", {}), ("You", {"instrumental": True}), ("Paint", {}), ("Paint (Alternate Version)", {}))]
             return {"response": {"sections": [{"hits": [{"result": r} for r in hits if title.split()[-1].lower() in r["title"].lower()]}]}}
 
-        page = ('<div data-lyrics-container="true"><div data-exclude-from-selection="true">3 Contributors Paint Lyrics</div>[Verse 1]<br/>I never wanna<br>'
-                '<a href="x"><span>do it again</span></a></div><div>You might also like</div><div data-lyrics-container="true">Danger<br/>Danger</div>')
+        page = ('<div data-lyrics-container="true"><div data-exclude-from-selection="true">3 Contributors<br><div>Paint Lyrics</div></div>[Verse 1]<br/>I never wanna<br>'
+                '<a href="x"><span>do it again</span></a></div><div>You might also like</div><div data-lyrics-container="true">'
+                '<span data-exclude-from-selection="true">Embed<br><span>Share</span></span>Danger<br/>Danger</div>')
         src = Genius(jobs.Ctx())
         src.lim.delay = 0
         with mock.patch("lyricstool.sources._get_json", side_effect=search), mock.patch("lyricstool.sources._get_text", return_value=page) as get_page:
@@ -284,6 +285,17 @@ class Matching(unittest.TestCase):
             hit = src.find(make_query("Alex G", "Paint (Alternate Version)", "", 150, "", {}))
         self.assertEqual((get_page.call_args[0][0], hit.matched_title, hit.matched_length), ("Paint (Alternate Version)", "Paint (Alternate Version)", 0.0))
         self.assertEqual(hit.lrc, "[Verse 1]\nI never wanna\ndo it again\nDanger\nDanger")
+
+    def test_genius_tries_the_plain_title_when_the_versions_page_has_no_lyrics_yet(self):
+        hits = [{"title": "Fell (Live at The Headroom)", "artist_names": "Alex G", "url": "live"}, {"title": "Fell", "artist_names": "Alex G"},
+                {"title": "Fell", "artist_names": "Alex G", "url": "studio"}]
+        search = {"response": {"sections": [{"hits": [{"result": r} for r in hits]}]}}
+        pages = {"live": '<div class="LyricsPlaceholder">Lyrics for this song have yet to be transcribed.</div>', "studio": '<div data-lyrics-container="true">a<br>b<br>c</div>'}
+        src = Genius(jobs.Ctx())
+        src.lim.delay = 0
+        with mock.patch("lyricstool.sources._get_json", return_value=search), mock.patch("lyricstool.sources._get_text", side_effect=lambda url, **h: pages[url]) as get_page:
+            hit = src.find(make_query("Alex G", "Fell (Live at The Headroom)", "", 150, "", {}))
+        self.assertEqual(([c[0][0] for c in get_page.call_args_list], hit.lrc), (["live", "studio"], "a\nb\nc"), "a result without a page is passed over")
 
     def test_countdown_reaches_one_then_says_it_is_retrying(self):
         seen = []
@@ -737,6 +749,38 @@ class Files(unittest.TestCase):
 
         self.assertEqual(jobs.lookup_one([plain("甲")], self.track(store, "c.mp3"), cfg, store, ctx), "notfound", "plain lyrics do not replace plain lyrics")
         self.assertEqual([i["path"] for i in store.pending_items()], [os.path.join(self.lib, "a.flac")])
+
+    def test_removed_plain_lyrics_still_let_the_same_words_come_back_synced(self):
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        jobs.run_scan(store, cfg, ctx)
+        words = "\n".join(f"第 {i} 行" for i in range(10, 25))
+        plain, synced = Fake(Hit("甲", words, matched_title="歌名")), Fake(Hit("乙", LRC, matched_title="歌名"))
+        for name, first, then, want in (("b.mp3", plain, synced, "found"), ("c.mp3", synced, plain, "notfound")):  # neither has lyrics yet
+            jobs.lookup_one([first], self.track(store, name), cfg, store, ctx)
+            store.set_item_state(next(i["id"] for i in store.pending_items() if i["path"].endswith(name)), "dismissed")
+            self.assertEqual(jobs.lookup_one([then], self.track(store, name), cfg, store, ctx), want, name)
+        self.assertEqual([(os.path.basename(i["path"]), i["lrc"]) for i in store.pending_items()], [("b.mp3", LRC)], "removed synced lyrics keep their words out, plain or not")
+        self.assertNotIn(["no_length"], json.loads(store.pending_items()[0]["flags"]), "synced lyrics were matched by length, given or not")
+
+    def test_plain_lyrics_outweigh_a_source_saying_instrumental(self):
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        jobs.run_scan(store, cfg, ctx)
+        t = self.track(store, "b.mp3")
+        self.assertEqual(jobs.lookup_one([Fake(Hit("甲", instrumental=True)), Fake(Hit("乙", "一\n二\n三", matched_title="歌名"))], t, cfg, store, ctx), "plain")
+        self.assertEqual(store.db.execute("select status from lookups where path=?", (t["path"],)).fetchone()[0], "notfound")
+        self.assertIn(["said_instrumental"], json.loads(store.pending_items()[0]["flags"]))
+
+    def test_a_plain_only_source_is_not_asked_about_songs_with_plain_lyrics(self):
+        class PlainOnly(Fake):
+            PLAIN_ONLY = True
+
+        store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()
+        audio.write_lyrics(os.path.join(self.lib, "c.mp3"), "舊的\n純文字\n歌詞", self.backup)
+        jobs.run_scan(store, cfg, ctx)
+        for name, asked in (("c.mp3", False), ("b.mp3", True)):
+            src = PlainOnly(None)
+            jobs.lookup_one([src, Fake(None)], self.track(store, name), cfg, store, ctx)
+            self.assertEqual(hasattr(src, "q"), asked, name)
 
     def test_written_plain_lyrics_are_read_back_as_plain(self):
         store, cfg, ctx = Store(os.path.join(self.d, "s.sqlite")), self.config(), jobs.Ctx()

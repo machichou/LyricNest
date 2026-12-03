@@ -7,7 +7,7 @@ import threading
 import time
 
 from . import i18n
-from .clean import same_words
+from .clean import is_synced, same_words
 
 SCHEMA = """
 create table if not exists tracks(path text primary key, ext text, size int, mtime real, artist text, album_artist text, title text, album text,
@@ -169,7 +169,9 @@ class Store:
     def put_item(self, path, kind, source, lrc, removed, flags, lines, matched, matched_length, base_hash):
         """Returns 'added', or the state of an identical suggestion already there: a rescan must not undo someone's untick or dismissal."""
         old = self.db.execute("select state,base_hash,lrc from items where path=? and kind=?", (path, kind)).fetchone()
-        if old and old["base_hash"] == base_hash and (old["state"] == "pending" and old["lrc"] == lrc or old["state"] == "dismissed" and same_words(old["lrc"], lrc)):
+        # removing plain lyrics may only mean waiting for synced ones, so those words come back once timed
+        upgrade = is_synced(lrc) and not is_synced(old["lrc"]) if old else False
+        if old and old["base_hash"] == base_hash and (old["state"] == "pending" and old["lrc"] == lrc or old["state"] == "dismissed" and same_words(old["lrc"], lrc) and not upgrade):
             return old["state"]
         self.db.execute("""insert or replace into items(path,kind,source,lrc,removed,flags,lines,matched,matched_length,base_hash,selected,state,at)
                            values(?,?,?,?,?,?,?,?,?,?,1,'pending',?)""",

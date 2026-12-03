@@ -612,7 +612,7 @@ class App:
         self.start(tr("Look Up Lyrics"), lambda ctx: jobs.run_lookup(self.store, self.cfg, ctx, st, text), self.after_lookup)
 
     def after_lookup(self, counts):
-        if counts.get("found"):
+        if counts.get("found") or counts.get("plain"):
             self.nb.select(self.tab_review)
 
     def write(self):

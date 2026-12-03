@@ -536,26 +536,30 @@ class _LyricsPage(HTMLParser):
 
     def __init__(self):
         super().__init__()
-        self.depth, self.skip, self.out = 0, 0, []
+        self.depth, self.out = 0, []
+        self.skip_tag, self.skip = "", 0  # the element being left out, and how deep inside elements of its kind the parser is
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if self.skip:
+            self.skip += tag == self.skip_tag
+            return
         if not self.depth:
             if tag == "div" and a.get("data-lyrics-container") == "true":
                 self.depth = 1
                 self.out.append("\n")
             return
-        if tag == "br":
+        if a.get("data-exclude-from-selection") == "true":
+            self.skip_tag, self.skip = tag, 1
+        elif tag == "br":
             self.out.append("\n")
         elif tag == "div":
             self.depth += 1
-            if a.get("data-exclude-from-selection") == "true" and not self.skip:
-                self.skip = self.depth
 
     def handle_endtag(self, tag):
-        if self.depth and tag == "div":
-            if self.skip == self.depth:
-                self.skip = 0
+        if self.skip:
+            self.skip -= tag == self.skip_tag
+        elif self.depth and tag == "div":
             self.depth -= 1
 
     def handle_data(self, data):
@@ -567,6 +571,7 @@ class Genius:
     """Plain lyrics only, read off the song's web page, as Genius has no lyrics API. Its search gives no length,
     so the title has to agree nearly whole: "You" must not take "You Are Great"."""
     label = "Genius"
+    PLAIN_ONLY = True
     NOT_ORIGINAL = re.compile(r"translation|romaniz|traducci|tradução|übersetzung", re.I)
 
     def __init__(self, ctx):
@@ -578,23 +583,28 @@ class Genius:
         return set(LANGUAGES.findall(fold(title))) == set(LANGUAGES.findall(fold(q.title))) and \
             any(fold(f) and fuzz.ratio(fold(f), fold(t)) >= 90 for f in forms for t in q.titles)
 
-    def _best(self, q, title):
+    def _best(self, q, title, tried):
         url = "https://genius.com/api/search/song?" + urllib.parse.urlencode({"q": f"{q.names[0] if q.names else q.artist} {title}", "per_page": 5})
         d = self.lim.call(lambda: _get_json(url, timeout=15, **{"User-Agent": UA})) or {}
         hits = [h.get("result") or {} for s in (d.get("response") or {}).get("sections") or [] for h in s.get("hits") or []]
-        ok = [r for r in hits if not r.get("instrumental") and not self.NOT_ORIGINAL.search(r.get("title", ""))
-              and same_artist(q, r.get("artist_names", "")) and self._same_title(q, r.get("title", ""))]
+        ok = [r for r in hits if r.get("title") and r.get("url") not in tried | {None, ""} and not r.get("instrumental") and not self.NOT_ORIGINAL.search(r["title"])
+              and same_artist(q, r.get("artist_names", "")) and self._same_title(q, r["title"])]
         return max(ok, key=lambda r: fuzz.ratio(fold(r["title"]), fold(q.title)), default=None)  # "Paint (Alternate Version)" over "Paint"
 
     def find(self, q):
-        # the version as tagged first, as Genius often has a page of its own for a demo or alternate take; then the plain title
+        # the version as tagged first, as Genius often has a page of its own for a demo or alternate take; then the plain title,
+        # also when that page has no lyrics typed in yet
+        tried = set()
         for title in dict.fromkeys([TRACK_NO.sub("", q.title), q.search_title]):
-            r = self._best(q, title)
-            if r:
-                page = _LyricsPage()
-                page.feed(self.lim.call(lambda: _get_text(r["url"], timeout=15, **{"User-Agent": UA})) or "")
-                text = "".join(page.out).strip()
-                return Hit(self.label, text, matched_artist=r["artist_names"], matched_title=r["title"]) if text else None
+            r = self._best(q, title, tried)
+            if not r:
+                continue
+            tried.add(r["url"])
+            page = _LyricsPage()
+            page.feed(self.lim.call(lambda: _get_text(r["url"], timeout=15, **{"User-Agent": UA})) or "")
+            text = "".join(page.out).strip()
+            if text:
+                return Hit(self.label, text, matched_artist=r.get("artist_names", ""), matched_title=r["title"])
         return None
 
 
