@@ -168,14 +168,21 @@ class Store:
 
     def put_item(self, path, kind, source, lrc, removed, flags, lines, matched, matched_length, base_hash):
         """Returns 'added', or the state of an identical suggestion already there: a rescan must not undo someone's untick or dismissal."""
-        old = self.db.execute("select state,base_hash,lrc from items where path=? and kind=?", (path, kind)).fetchone()
-        # removing plain lyrics may only mean waiting for synced ones, so those words come back once timed
-        upgrade = is_synced(lrc) and not is_synced(old["lrc"]) if old else False
+        old = self.db.execute("select state,base_hash,lrc,removed,flags from items where path=? and kind=?", (path, kind)).fetchone()
+        upgrade, ticked = False, 1
+        if old and kind == "new":
+            # removing plain lyrics may only mean waiting for synced ones, so those words come back once timed
+            upgrade = is_synced(lrc) and not is_synced(old["lrc"])
+        elif old and old["state"] == "dismissed" and old["base_hash"] == base_hash:
+            # credits and timestamps share one cleanup: turning one down says nothing about the other, but what was turned down is not ticked again
+            changes = lambda removed, flags: {"credits" for _ in removed} | {f[0] for f in flags}
+            before, now = changes(json.loads(old["removed"]), json.loads(old["flags"])), changes(removed, flags)
+            upgrade, ticked = bool(now - before), int(not now & before)
         if old and old["base_hash"] == base_hash and (old["state"] == "pending" and old["lrc"] == lrc or old["state"] == "dismissed" and same_words(old["lrc"], lrc) and not upgrade):
             return old["state"]
         self.db.execute("""insert or replace into items(path,kind,source,lrc,removed,flags,lines,matched,matched_length,base_hash,selected,state,at)
-                           values(?,?,?,?,?,?,?,?,?,?,1,'pending',?)""",
-                        (path, kind, source, lrc, json.dumps(removed, ensure_ascii=False), json.dumps(flags, ensure_ascii=False), lines, matched, matched_length, base_hash, time.time()))
+                           values(?,?,?,?,?,?,?,?,?,?,?,'pending',?)""",
+                        (path, kind, source, lrc, json.dumps(removed, ensure_ascii=False), json.dumps(flags, ensure_ascii=False), lines, matched, matched_length, base_hash, ticked, time.time()))
         self.db.commit()
         return "added"
 

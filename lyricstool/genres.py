@@ -22,6 +22,7 @@ MOST = 3  # genres kept per album, the most voted first; past that MusicBrainz l
 UA = f"LyricNest/{__version__} ( https://github.com/machichou/LyricNest )"  # MusicBrainz asks every program to say who it is
 UPPER = {"edm", "idm", "ebm", "uk", "us", "dj"}
 LOWER = {"and", "of", "n"}  # inside a name, as in Drum and Bass
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]+")
 REGIONAL = {"Mandopop", "Cantopop"}  # Apple Music files most Chinese-language releases under these, whatever they sound like
 FLAGS = {"replaces": "Replaces the genres already there"}
 STATUS = {"found": "Found", "notfound": "No genre found"}
@@ -39,9 +40,20 @@ def lead(artist):
     return (artist_parts(artist) or [artist])[0]
 
 
-def _credited(tag, credited):
-    """The tag's lead artist is one of those credited, as a whole name: "hue" is not Hue Thompson."""
-    return fold(lead(tag)) in {fold(p) for p in artist_parts(credited)}
+def _searches(artist):
+    """The tag as a whole first, as "Earth, Wind & Fire" is one act and Earth another; then its lead artist; then, of a name
+    tagged in two scripts ("蛋堡 Soft Lipa"), the Chinese, Japanese or Korean one, which is how Apple Music in Taiwan lists it."""
+    first = lead(artist)
+    names = {}
+    for n in (artist, first, " ".join(CJK.findall(first))):
+        if n:
+            names.setdefault(fold(n), n)
+    return names.values()
+
+
+def _credited(name, credited):
+    """`name` is all of the credit or one of the artists in it, as a whole name: "hue" is not Hue Thompson."""
+    return fold(name) in {fold(p) for p in [credited, *artist_parts(credited)]}
 
 
 def _is_artist(tag, names):
@@ -101,8 +113,11 @@ class AppleMusic:
     def find(self, artist):
         """Apple Music files each album under one genre; the artist's are those most of its albums have.
         Taiwan's store, where Chinese-language artists go by the names their tags use, not by English ones; the genres asked for in English."""
-        url = "https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": lead(artist), "entity": "album", "limit": 50, "country": "TW", "lang": "en_us"})
-        albums = [a for a in (self.lim.call(lambda: _get_json(url)) or {}).get("results") or [] if _credited(artist, a.get("artistName") or "")]
+        for name in _searches(artist):
+            url = "https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": name, "entity": "album", "limit": 50, "country": "TW", "lang": "en_us"})
+            albums = [a for a in (self.lim.call(lambda: _get_json(url)) or {}).get("results") or [] if _credited(name, a.get("artistName") or "")]
+            if albums:
+                break
         seen = Counter(a["primaryGenreName"] for a in albums if a.get("primaryGenreName") and a["primaryGenreName"] not in REGIONAL)
         if not seen:
             return None

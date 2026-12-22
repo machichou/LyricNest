@@ -11,7 +11,7 @@ import time
 from queue import Empty, Queue
 
 from . import audio
-from .clean import INSTRUMENTAL_TITLE, clean_lrc, clean_plain, is_synced, last_stamp, lyric_lines, lyric_state, squash, strip_credits, two_digit_stamps
+from .clean import INSTRUMENTAL_TITLE, clean_lrc, clean_plain, is_synced, last_stamp, lyric_lines, lyric_state, squash, strip_credits, sung_lines, two_digit_stamps
 from .i18n import ZH, stored_text, tr
 from .sources import Busy, Lane, Paused, artist_parts, build_sources, make_query
 from .store import text_hash
@@ -149,7 +149,10 @@ def suggest_cleanups(store, credits, stamps):
     """Credit lines inside lyrics that are already embedded, synced or plain, and stamps finer than hundredths.
     Too few sung lines left means the lyric is mostly credits: those stay."""
     n = 0
-    for t in store.db.execute("select path,lyrics,state from tracks where state in ('synced','plain')").fetchall():
+    # new lyrics waiting for review replace all there is, and a cleanup written first would make them out of date
+    store.db.execute("delete from items where state='pending' and kind='cleanup' and path in (select path from items where state='pending' and kind='new')")
+    for t in store.db.execute("""select path,lyrics,state from tracks where state in ('synced','plain')
+                                 and path not in (select path from items where state='pending' and kind='new')""").fetchall():
         lrc, gone = strip_credits(t["lyrics"]) if credits else (t["lyrics"], [])
         if not (gone and lyric_state(lrc) == t["state"] and len(lyric_lines(lrc)) >= 3):  # with nothing gone, its rejoined line endings are no change worth writing
             lrc, gone = t["lyrics"], []
@@ -244,8 +247,11 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
         flags = flags_for(track, hit, cleaned)
         if instrumental or (prev and prev["status"] == "instrumental"):
             flags.append(["said_instrumental"])  # then a found song is often another song of the same name, or the sung version
-        return store.put_item(track["path"], "new", hit.source + ("（已轉繁體）" if cleaned.converted else ""), cleaned.lrc, cleaned.removed, flags,
-                              cleaned.sung, f"{hit.matched_artist} - {hit.matched_title}", hit.matched_length, text_hash(track["lyrics"]))
+        result = store.put_item(track["path"], "new", hit.source + ("（已轉繁體）" if cleaned.converted else ""), cleaned.lrc, cleaned.removed, flags,
+                                cleaned.sung, f"{hit.matched_artist} - {hit.matched_title}", hit.matched_length, text_hash(track["lyrics"]))
+        if result != "dismissed":
+            store.drop_pending(track["path"], "cleanup")  # as suggest_cleanups does
+        return result
 
     try:
         while waiting:
@@ -269,7 +275,7 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
             if hit.instrumental:  # one source's word is not final: sources disagree often enough that the others still get asked
                 instrumental = instrumental or hit.source
                 continue
-            if not is_synced(hit.lrc):
+            if len(sung_lines(hit.lrc)) < 3:  # counted by stamp, as `usable` does: one line can carry several
                 if track["state"] == "none":
                     cleaned = clean_plain(hit.lrc, cfg["to_traditional"], cfg["remove_credits"])
                     if cleaned.sung >= 3:
@@ -287,7 +293,13 @@ def lookup_one(sources, track, cfg, store, ctx, failed=None, lanes=None):
             for lane in lanes.values():
                 lane.close()
     # still "not found" with plain lyrics in hand: the lookup is after synced ones, and songs not found are the ones asked again later
-    took_plain = bool(plain) and suggest(*plain[min(plain, key=sources.index)]) != "dismissed"
+    best = plain[min(plain, key=sources.index)] if plain else None
+    # when only the sources that were busy are asked again, plain lyrics from the others already wait for review; ones matched by length stay
+    held = store.db.execute("select matched_length from items where path=? and kind='new' and state='pending' and base_hash=?", (track["path"], text_hash(track["lyrics"]))).fetchone()
+    if held and (not best or held["matched_length"] and not best[0].matched_length):
+        took_plain = True
+    else:
+        took_plain = bool(best) and suggest(*best) != "dismissed"
     # lyrics in hand outweigh a source's "instrumental"; the review shows that one said so
     status = "busy" if failed else "instrumental" if instrumental and not took_plain else "notfound"
     note = "、".join(s.label for s in failed) + (INSTRUMENTAL_NOTE + instrumental if instrumental else "") if failed else instrumental

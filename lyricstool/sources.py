@@ -130,6 +130,11 @@ def usable(lrc, length):
     return len(sung_lines(lrc)) >= 3 and last_stamp(lrc) <= length + 2
 
 
+def usable_plain(text, length):
+    """Some entries have timed lyrics in the field for plain ones; those have to pass as timed."""
+    return bool(text) and (len(sung_lines(text)) < 3 or usable(text, length))
+
+
 _lane = threading.local()
 
 
@@ -341,14 +346,14 @@ class OnlineLrclib:
         if d and usable(d.get("syncedLyrics"), q.length):
             return Hit(self.label, d["syncedLyrics"], matched_artist=d.get("artistName", ""), matched_title=d.get("trackName", ""), matched_length=d.get("duration") or 0)
         # plain lyrics only once every match is known to have no synced ones
-        plain = Hit(self.label, d["plainLyrics"], matched_artist=d.get("artistName", ""), matched_title=d.get("trackName", ""), matched_length=d.get("duration") or 0) if d and d.get("plainLyrics") else None
+        plain = Hit(self.label, d["plainLyrics"], matched_artist=d.get("artistName", ""), matched_title=d.get("trackName", ""), matched_length=d.get("duration") or 0) if d and usable_plain(d.get("plainLyrics"), q.length) else None
         for n in dict.fromkeys([q.artist, name]):
             for x in self._get("search", {"artist_name": n, "track_name": q.search_title}) or []:
                 if x.get("instrumental") or not matches(q, x.get("artistName", ""), x.get("trackName", ""), x.get("duration")):
                     continue
                 if usable(x.get("syncedLyrics"), q.length):
                     return Hit(self.label, x["syncedLyrics"], matched_artist=x["artistName"], matched_title=x["trackName"], matched_length=x["duration"])
-                if not plain and x.get("plainLyrics"):
+                if not plain and usable_plain(x.get("plainLyrics"), q.length):
                     plain = Hit(self.label, x["plainLyrics"], matched_artist=x["artistName"], matched_title=x["trackName"], matched_length=x["duration"])
         return plain
 
@@ -587,7 +592,8 @@ class Genius:
         url = "https://genius.com/api/search/song?" + urllib.parse.urlencode({"q": f"{q.names[0] if q.names else q.artist} {title}", "per_page": 5})
         d = self.lim.call(lambda: _get_json(url, timeout=15, **{"User-Agent": UA})) or {}
         hits = [h.get("result") or {} for s in (d.get("response") or {}).get("sections") or [] for h in s.get("hits") or []]
-        ok = [r for r in hits if r.get("title") and r.get("url") not in tried | {None, ""} and not r.get("instrumental") and not self.NOT_ORIGINAL.search(r["title"])
+        ok = [r for r in hits if r.get("title") and r.get("url") not in tried | {None, ""} and not r.get("instrumental")
+              and set(self.NOT_ORIGINAL.findall(r["title"].lower())) <= set(self.NOT_ORIGINAL.findall(q.title.lower()))  # "Lost in Translation" is a title
               and same_artist(q, r.get("artist_names", "")) and self._same_title(q, r["title"])]
         return max(ok, key=lambda r: fuzz.ratio(fold(r["title"]), fold(q.title)), default=None)  # "Paint (Alternate Version)" over "Paint"
 

@@ -13,7 +13,7 @@ STAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 STAMPED = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$")
 OFFSET = re.compile(r"\[offset:\s*([+-]?\d+)\s*\]", re.I)
 SYNCED_LINE = re.compile(r"^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", re.M)
-LEAD_STAMPS = re.compile(r"^[ \t]*(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\][ \t]*)+", re.M)
+LEAD_STAMPS = re.compile(r"^\ufeff?[ \t]*(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\][ \t]*)+", re.M)
 SECTION = re.compile(r"^\[[^\]]*\]$")
 MIN_LINES = 3
 

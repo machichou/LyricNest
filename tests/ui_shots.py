@@ -146,6 +146,16 @@ app.show_batch()
 shot("4_backup")
 app.nb.select(app.tab_settings)
 shot("5_settings")
+size = root.geometry()
+root.geometry("{}x{}".format(*root.minsize()))
+root.update()
+view = app.alias_box.master.master.master
+view.yview_moveto(1)
+root.update()
+check("the smallest window still gets to the whole alias box", (app.alias_box.winfo_rooty() >= view.winfo_rooty(), app.alias_box.winfo_rooty() + app.alias_box.winfo_height() <= view.winfo_rooty() + view.winfo_height()), (True, True))
+shot("5_settings_small")
+root.geometry(size)
+view.yview_moveto(0)
 check("buttons beside the paths say browse", [b.cget("text") for b in buttons_in(app.tab_settings) if b.cget("text") == "瀏覽"], ["瀏覽"] * 4)
 
 # The real dialogs.
@@ -217,6 +227,19 @@ with mock.patch("lyricstool.app.dialogs") as box, mock.patch("lyricstool.app.fil
     box.askyesno.return_value = True
     app.dismiss_all_albums()
     check("answering yes removes them all", (len(app.album_tree.get_children()), store.albums(["dismissed"]).keys() == {lib}), (0, True))
+    store.save_album(lib, "notfound")
+    app.fill_albums()
+
+    def found_meanwhile(*_):
+        app.album_rows["added while asking"] = None
+        store.save_album("added while asking", "found", ["Rock"])
+        return True
+    box.askyesno.side_effect = found_meanwhile
+    app.dismiss_all_albums()
+    box.askyesno.side_effect = None
+    check("one found while asking stays", list(store.albums(["found"])), ["added while asking"])
+    store.db.execute("delete from albums where folder='added while asking'")
+    store.commit()
 
     # Looking up, with a source that answers.
     app.v_notfound.set(True)

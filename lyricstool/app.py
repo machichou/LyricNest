@@ -411,10 +411,23 @@ class App:
         cols.rowconfigure(0, weight=1)
         cols.columnconfigure(0, weight=1, uniform="side")
         cols.columnconfigure(2, weight=1, uniform="side")
-        left, right = ttk.Frame(cols), ttk.Frame(cols)
+        left = ttk.Frame(cols)
         left.grid(row=0, column=0, sticky="nsew")
         tk.Frame(cols, width=1, bg=LINE).grid(row=0, column=1, sticky="ns", padx=self.px(24))
-        right.grid(row=0, column=2, sticky="nsew")
+        view = tk.Canvas(cols, bg=BG, highlightthickness=0, width=1, height=1)  # scrolls, as in a small window this side is taller than the page
+        view.grid(row=0, column=2, sticky="nsew")
+        bar = ttk.Scrollbar(cols, command=view.yview)
+        bar.grid(row=0, column=3, sticky="ns")
+        view.configure(yscrollcommand=bar.set)
+        right = ttk.Frame(view)
+        pane = view.create_window(0, 0, anchor="nw", window=right)
+
+        def fit(e):
+            w, h, need = view.winfo_width(), view.winfo_height(), right.winfo_reqheight()
+            view.itemconfigure(pane, width=w, height=max(h, need))
+            view.configure(scrollregion=(0, 0, w, max(h, need)))
+            (bar.grid if need > h else bar.grid_remove)()
+        view.bind("<Configure>", fit)
 
         left.columnconfigure(0, weight=1)
         self.v_paths = {}
@@ -466,6 +479,8 @@ class App:
         self.alias_box = tk.Text(wrap, height=4, wrap="none", padx=8, pady=6, font=(FONT, 10), undo=True, **theme.TEXT)
         self.fill_with_scrollbar(self.alias_box)
         self.alias_box.insert("1.0", "\n".join(f"{k} = {', '.join(v)}" for k, v in self.cfg["aliases"].items()))
+        for w in (view, right, *right.winfo_children(), *(x for c in right.winfo_children() if c is not wrap for x in c.winfo_children())):
+            w.bind("<MouseWheel>", lambda e: view.yview_scroll(-e.delta // 120, "units"))
 
     # ---- background jobs ----
     def start(self, name, fn, done=None):
@@ -879,8 +894,9 @@ class App:
         self.count_albums()
 
     def dismiss_all_albums(self):
-        if self.album_rows and dialogs.askyesno(tr("Remove all"), tr("Remove all {n} albums from this list?\nThey are looked up again only with “Also albums not found or removed before” ticked.", n=len(self.album_rows))):
-            self.dismiss_albums(list(self.album_rows))
+        folders = list(self.album_rows)  # taken before asking: a lookup still running adds albums while the question is open
+        if folders and dialogs.askyesno(tr("Remove all"), tr("Remove all {n} albums from this list?\nThey are looked up again only with “Also albums not found or removed before” ticked.", n=len(folders))):
+            self.dismiss_albums(folders)
 
     def set_genres(self):
         names, sel = split_names(self.v_genre_edit.get().replace(";", ",")), self.album_tree.selection()
